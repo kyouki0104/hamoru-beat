@@ -1,0 +1,59 @@
+/* 配信用オーバーレイ。背景は常に透明（OBS のブラウザソースでそのまま重なる） */
+:root { color-scheme: dark; --fs: 54px; --c1: #e8f4ff; --c2: #7cc8ff; --p: 0; }
+html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+body { font-family: "Zen Kaku Gothic New", "Yu Gothic UI", "Hiragino Sans", "Microsoft YaHei UI", sans-serif; color: var(--c1); }
+
+.stage { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding: 0 6vw 9vh; }
+.song { font-size: calc(var(--fs) * .34); font-weight: 700; opacity: .8; margin-bottom: calc(var(--fs) * .35); letter-spacing: .04em; text-shadow: 0 2px 8px rgba(0, 0, 0, .6); }
+.song:empty { display: none; }
+.lines { display: flex; flex-direction: column; align-items: center; gap: calc(var(--fs) * .14); text-align: center; max-width: 100%; }
+.line { font-size: var(--fs); font-weight: 900; line-height: 1.25; white-space: pre-wrap; transition: opacity .35s, transform .35s cubic-bezier(.2, .7, .2, 1); }
+.tr { font-size: calc(var(--fs) * .5); font-weight: 700; line-height: 1.35; opacity: .92; text-shadow: 0 2px 10px rgba(0, 0, 0, .65); }
+.dim { opacity: .4; transform: scale(.82); }
+.enter { animation: rise .38s cubic-bezier(.2, .7, .2, 1); }
+@keyframes rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+
+/* カラオケの塗り: 2層の文字を重ね、上の層を進行度で切り抜く */
+.k { position: relative; display: inline-block; }
+.k .fill { position: absolute; inset: -.4em; padding: .4em; clip-path: inset(0 calc((100% - .8em) * (1 - var(--p)) + .4em) 0 0); }
+
+/* ネオン */
+.s-neon .k .base { color: var(--c1); text-shadow: 0 0 2px rgba(0, 0, 0, .7), 0 3px 12px rgba(0, 0, 0, .55); }
+.s-neon .k .fill { color: #fff; text-shadow: 0 0 6px var(--c2), 0 0 18px var(--c2), 0 0 36px var(--c2); }
+
+/* すりガラス */
+.s-glass .lines { padding: calc(var(--fs) * .3) calc(var(--fs) * .7); border-radius: calc(var(--fs) * .45); background: rgba(16, 24, 42, .42); backdrop-filter: blur(14px); border: 1px solid rgba(255, 255, 255, .16); box-shadow: 0 10px 40px rgba(0, 0, 0, .3); }
+.s-glass .k .base { color: rgba(232, 244, 255, .55); }
+.s-glass .k .fill { color: var(--c1); }
+.s-glass .tr { text-shadow: none; }
+
+/* くっきり縁取り */
+.s-outline .k span { -webkit-text-stroke: calc(var(--fs) * .1) #0c1220; paint-order: stroke fill; }
+.s-outline .k .base { color: var(--c1); }
+.s-outline .k .fill { color: var(--c2); }
+.s-outline .tr { -webkit-text-stroke: calc(var(--fs) * .06) #0c1220; paint-order: stroke fill; }
+
+/* 流れる光 */
+.s-flow .k .base { color: rgba(232, 244, 255, .38); text-shadow: 0 2px 10px rgba(0, 0, 0, .5); }
+.s-flow .k .fill { background: linear-gradient(90deg, var(--c1), var(--c2), #ffd4a8, var(--c1)); background-size: 300% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: flow 4s linear infinite; }
+@keyframes flow { to { background-position: 300% 0; } }
+
+/* 3行スクロール */
+.s-scroll3 .k .base { color: var(--c1); text-shadow: 0 3px 12px rgba(0, 0, 0, .6); }
+.s-scroll3 .k .fill { color: var(--c2); text-shadow: 0 0 14px var(--c2); }
+.s-scroll3 .side { font-size: calc(var(--fs) * .62); font-weight: 700; color: var(--c1); text-shadow: 0 2px 10px rgba(0, 0, 0, .6); opacity: .45; }
+
+/* タイプライター: 進行度に合わせて文字が現れる */
+.s-type .k .base { visibility: hidden; }
+.s-type .k .fill { color: var(--c1); text-shadow: 0 3px 12px rgba(0, 0, 0, .6); clip-path: inset(0 calc((100% - .8em) * (1 - min(1, var(--p) * 2.2)) + .4em) 0 0); }
+.s-type .k .fill::after { content: ""; position: absolute; top: 24%; bottom: 24%; width: 3px; left: calc(.4em + (100% - .8em) * min(1, var(--p) * 2.2)); background: var(--c2); box-shadow: 0 0 10px var(--c2); }
+
+/* 縦長配信（9:16）: 縦書きで右側に */
+.vertical .stage { flex-direction: row-reverse; justify-content: flex-start; align-items: center; padding: 8vh 6vw; }
+.vertical .lines { writing-mode: vertical-rl; flex-direction: row; max-height: 82vh; }
+.vertical .song { writing-mode: vertical-rl; margin: 0 0 0 calc(var(--fs) * .35); }
+.vertical .k .fill { clip-path: inset(0 0 calc((100% - .8em) * (1 - var(--p)) + .4em) 0); }
+.vertical.s-type .k .fill { clip-path: inset(0 0 calc((100% - .8em) * (1 - min(1, var(--p) * 2.2)) + .4em) 0); }
+.vertical.s-type .k .fill::after { display: none; }
+
+@media (prefers-reduced-motion: reduce) { .enter, .s-flow .k .fill { animation: none; } }
