@@ -1,5 +1,6 @@
-# Hamoru Beat v1.0 — 実行に必要なライブラリ
-# GPU（NVIDIA）で分離する場合は、先に README の手順で CUDA 版 PyTorch を入れてください。
+# Hamoru Beat v1.0 - runtime dependencies
+# Keep this file ASCII-only: pip on Chinese/Japanese Windows may read it with GBK/CP932.
+# For NVIDIA GPUs, install the CUDA build of PyTorch first (see README).
 fastapi>=0.110
 uvicorn[standard]>=0.29
 python-multipart>=0.0.9

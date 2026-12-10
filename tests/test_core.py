@@ -41,3 +41,10 @@ def test_key_profiles_recover_known_keys():
 def test_parse_translation_array_pads_and_trims():
     assert parse_array('```json\n["a","b"]\n```', 3) == ["a", "b", ""]
     assert parse_array('["a","b","c"]', 2) == ["a", "b"]
+
+
+def test_requirements_is_ascii_only():
+    # 中国語・日本語版 Windows の pip は requirements.txt を GBK/CP932 で読むため（DEVLOG #10）
+    from pathlib import Path
+
+    Path(__file__).resolve().parent.parent.joinpath("requirements.txt").read_bytes().decode("ascii")
