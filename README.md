@@ -1,0 +1,156 @@
+<p align="center">
+  <img src="web/assets/icon.svg" width="96" alt="Hamoru Beat ロゴ">
+</p>
+
+<h1 align="center">Hamoru Beat</h1>
+<p align="center">歌い手・配信者のための AI 伴奏ワークステーション<br>by 遊星（YUSEI）</p>
+
+<p align="center">
+  <img alt="version" src="https://img.shields.io/badge/version-1.0.0-8fd3ff">
+  <img alt="python" src="https://img.shields.io/badge/python-3.10--3.12-5fb4ea">
+  <img alt="license" src="https://img.shields.io/badge/license-MIT-e5a56f">
+  <img alt="platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-6a778d">
+</p>
+
+![ホーム画面](docs/images/home.png)
+
+## なぜ作ったのか
+
+オーディオインターフェースを買って中国語ラップを歌うようになり、配信もするようになりました。そこで毎回困ったのが次のことです。
+
+- インスト（伴奏）版が配布されていない曲が多い
+- 曲のパートによって、ハモリが欲しいところと要らないところがある
+- 原曲の声を少しだけ流して歌いたいときに、切り替えがスムーズにできない
+- 配信を見ている人には、何を歌っているのか歌詞が伝わらない
+
+既存のツールも使いましたが、ハモリだけを切り替えたり、日本語の訳詞を配信に出したりはできませんでした。**自分が毎日使う道具として、足りない部分を自分で作る**ことにしたのが Hamoru Beat です。名前は日本語の「ハモる」から付けました。
+
+## できること（v1.0）
+
+| | 機能 | 内容 |
+|---|---|---|
+| 🎚 | **ローカル音源分離** | 曲をドラッグするだけで分離。GPU / CPU を自動判定、品質は3段階。音声は外部に送信しません |
+| 🎤 | **3つの分け方** | ハモリ残し ／ 完全インスト ／ **3トラック（メイン・ハモリ・伴奏）** |
+| 🎛 | **ミキサー** | トラックごとの音量・オン/オフ・レベルメーター。歌いながらハモリだけ切り替え |
+| 🎼 | **キー・BPM 自動解析** | 分離後の伴奏から推定するので、曲データベースに載っていない曲でも使える |
+| 📝 | **歌詞の同期表示** | LRC 形式に対応。±0.5秒の補正、文字サイズ・色の変更 |
+| 🌏 | **日本語訳 ／ 中文訳** | 原文と訳を並べて表示。AI 翻訳（任意の API キー）または手入力 |
+| 📺 | **配信用歌詞オーバーレイ** | OBS のブラウザソースに貼るだけ。透明背景・横書き/縦書き・6スタイル・プリセット |
+
+<table>
+  <tr>
+    <td><img src="docs/images/player.png" alt="再生・ミキサー画面"></td>
+    <td><img src="docs/images/separate.png" alt="ローカル分離画面"></td>
+  </tr>
+  <tr>
+    <td align="center">再生中：3トラックのミキサーと、原文＋訳の歌詞</td>
+    <td align="center">ローカル分離：かんたんモードと、はじめての流れ</td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/live.png" alt="配信用歌詞の設定画面"></td>
+    <td><img src="docs/images/overlay.png" alt="OBS に重ねる歌詞オーバーレイ"></td>
+  </tr>
+  <tr>
+    <td align="center">配信用歌詞：プレビューと OBS への接続手順</td>
+    <td align="center">オーバーレイ（ネオン・カラオケ）</td>
+  </tr>
+</table>
+
+### Hamoru Beat ならではのポイント
+
+- **ハモリだけを独立したトラックにできる。** カラオケ用モデルとボーカル用モデルを組み合わせ、「メイン」「ハモリ」「伴奏」の3つに分けます。サビだけハモリを入れる、といった歌い方ができます。
+- **キーを曲データベースに頼らず、音から推定する。** ボーカルを除いた伴奏のクロマ特徴量を、Krumhansl–Schmuckler のキープロファイル 24 種と比較します。平行調（例：F minor と A♭ major）は同じ音階なので、ピッチ補正の用途では区別しなくても結果は変わりません。
+- **配信で日本語の訳詞を出せる。** 中国語や英語の歌詞でも、日本の視聴者に意味が伝わります。
+
+## 使い方
+
+### 1. 必要なもの
+
+- Python 3.10〜3.12
+- （推奨）NVIDIA GPU。CPU だけでも動きますが、1曲に数分かかります
+- 初回だけ、分離モデルのダウンロードのためにインターネット接続
+
+### 2. インストール（Windows の例）
+
+```powershell
+git clone https://github.com/kyouki0104/hamoru-beat.git
+cd hamoru-beat
+python -m venv .venv
+.venv\Scripts\activate
+
+# NVIDIA GPU を使う場合は、先に CUDA 版 PyTorch を入れる
+# （正確なコマンドは https://pytorch.org の「Get Started」で自分の環境を選んで確認）
+pip install torch --index-url https://download.pytorch.org/whl/cu126
+
+pip install -r requirements.txt
+```
+
+GPU がない場合は、`requirements.txt` の `audio-separator[gpu]` を `audio-separator[cpu]` に変えてからインストールしてください。
+
+### 3. 起動
+
+```powershell
+python run.py
+```
+
+ブラウザで `http://127.0.0.1:17890/` が開きます。Windows では `start.bat` をダブルクリックしても起動できます。
+
+### 4. 配信に歌詞を映す（OBS）
+
+1. ソースの「＋」→「ブラウザ」
+2. URL に `http://127.0.0.1:17890/live` を入力し、幅 1920・高さ 1080（縦長配信は 1080×1920）
+3. Hamoru Beat で曲を再生すると、歌詞が自動で切り替わります
+
+## しくみ
+
+```
+ブラウザ（UI・Web Audio ミキサー）
+   │  REST / WebSocket
+   ▼
+FastAPI サーバー（hamoru/server.py）
+   ├─ 分離キュー → 別プロセスのワーカー（audio-separator / UVR・RoFormer モデル）
+   ├─ キー・BPM 解析（librosa）
+   ├─ 歌詞（LRC パーサー）・訳詞キャッシュ・Claude API 翻訳（任意）
+   └─ WebSocket 中継 ──▶ /live オーバーレイ（OBS ブラウザソース）
+```
+
+| 技術 | 選んだ理由 |
+|---|---|
+| FastAPI + 素の JavaScript | ビルド不要で、Python だけ入っていれば動く。配信オーバーレイも同じサーバーから配信できる |
+| 分離は別プロセス | GPU メモリを確実に解放でき、CPU / GPU の切り替えも環境変数で確実に効く |
+| Web Audio API | 3トラックをサンプル単位で同期再生し、トラックごとの音量を遅延なく変えられる |
+| WebSocket | 再生位置を 0.12 秒ごとにオーバーレイへ送り、オーバーレイ側で補間して滑らかに表示 |
+
+## 開発ロードマップ
+
+| 状態 | バージョン | 機能 |
+|---|---|---|
+| ✅ 開発完了 | v1.0 | ローカル分離（3モード）、ミキサー、キー・BPM 解析、歌詞同期、日本語訳/中文訳、配信用歌詞オーバーレイ |
+| 📋 開発予定 | v1.x | 歌詞の自動タイミング合わせ（Whisper）、ふりがな、音程ガイド・採点、録音、区間ごとのハモリ切り替え、字幕スタイル追加 |
+| 📋 開発予定 | v2.x | リアルタイム・ピッチ補正（DAW 不要）、WASAPI 高音質出力、デスクトップ歌詞・ショートカット、UI 多言語化、インストーラー |
+
+詳しくは [docs/ROADMAP.md](docs/ROADMAP.md) を見てください。
+
+## 開発の記録
+
+- [docs/DEVLOG.md](docs/DEVLOG.md)：実際に使って気づいた不満 → 分析 → 判断 → 改善 の記録
+- [docs/releases/](docs/releases/)：バージョンごとのテスト結果と振り返り（KPT）
+
+このアプリは、遊星（作者）が要件・設計の判断・テストを行い、コードの実装には AI（Claude）を活用して開発しています。何を作るか、どの方法を選ぶか、どこを直すかは、自分で使った体験をもとに決めています。
+
+## 注意事項
+
+- 分離した音源は、個人での練習・配信の範囲で使ってください。配布や販売はしないでください。
+- 音楽配信サービスの暗号化された音源（NCM・QMC・KGM など）には対応していません。著作権の保護技術を回避する機能は今後も追加しません。
+- 自動翻訳を使う場合のみ、歌詞のテキストが Anthropic の API に送信されます。音声はどこにも送信されません。
+
+## クレジット
+
+- [audio-separator](https://github.com/nomadkaraoke/python-audio-separator)（MIT）と [Ultimate Vocal Remover](https://github.com/Anjok07/ultimatevocalremovergui) コミュニティの分離モデル
+- [librosa](https://librosa.org/)（ISC）
+- [FastAPI](https://fastapi.tiangolo.com/)（MIT）
+- フォント：[Zen Kaku Gothic New](https://fonts.google.com/specimen/Zen+Kaku+Gothic+New)（SIL Open Font License）
+
+## ライセンス
+
+[MIT License](LICENSE) © 2026 遊星（YUSEI）
