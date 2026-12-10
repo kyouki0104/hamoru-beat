@@ -1,0 +1,16 @@
+# ユーザーデータ（分離した音源・設定・API キー）は絶対に公開しない
+data/
+*.wav
+*.mp3
+*.flac
+*.m4a
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini

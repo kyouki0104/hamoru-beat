@@ -1,0 +1,11 @@
+# Hamoru Beat v1.0 — 実行に必要なライブラリ
+# GPU（NVIDIA）で分離する場合は、先に README の手順で CUDA 版 PyTorch を入れてください。
+fastapi>=0.110
+uvicorn[standard]>=0.29
+python-multipart>=0.0.9
+httpx>=0.27
+numpy>=1.26
+soundfile>=0.12
+librosa>=0.10
+audioread>=3.0
+audio-separator[gpu]>=0.30
