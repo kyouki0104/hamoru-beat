@@ -25,7 +25,7 @@ def test_pages_and_system():
     assert client.get("/").status_code == 200
     assert client.get("/live").status_code == 200
     sys = client.get("/api/system").json()
-    assert sys["version"] == "1.0.0"
+    assert sys["version"] == "1.0.1"
     assert set(sys["presets"]) == {"low", "medium", "high"}
 
 

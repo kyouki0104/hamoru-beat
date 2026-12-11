@@ -285,9 +285,21 @@ async function viewSeparate() {
     </div>
     <div class="sep-layout">
       <div>
-        <section class="box">
+        <section class="box drop-box first">
+          <h2 class="box-title">${icon("up")}曲を分離する</h2>
+          <p class="box-desc" style="margin:0">まず分け方を選び、曲をドラッグしてください。複数の曲もまとめて追加できます（1曲10分まで、MP3・WAV・FLAC・M4A など）。</p>
+          <div class="mode-row" role="group" aria-label="分け方" style="margin-top:14px">
+            <button class="mode-card" data-mode="harmony" aria-pressed="${s.mode === "harmony"}"><b>ハモリ残し</b><span>メインの声だけ消す。ハモリは伴奏に残る</span></button>
+            <button class="mode-card" data-mode="inst" aria-pressed="${s.mode === "inst"}"><b>完全インスト</b><span>声をすべて消す。ハモリが邪魔な曲に</span></button>
+            <button class="mode-card" data-mode="three" aria-pressed="${s.mode === "three"}"><b>3トラック<span class="only">Hamoru だけ</span></b><span>メイン・ハモリ・伴奏を分け、ハモリだけ切り替え</span></button>
+          </div>
+          <div class="drop" id="drop" tabindex="0" role="button" aria-label="音声ファイルを選ぶ">${icon("up")}<b>曲をここにドラッグ、またはクリックして選ぶ</b><span class="muted small">追加するとすぐに分離が始まります</span></div>
+          <input type="file" id="file" accept="audio/*,.flac,.m4a" multiple hidden>
+          <div class="jobs" id="jobs"></div>
+        </section>
+        <section class="box settings-box">
           <h2 class="box-title">${icon("spark")}${detail ? "詳細設定" : "かんたんモード"}</h2>
-          <p class="box-desc">${detail ? "処理する装置・品質・分け方をそれぞれ選べます。" : "おすすめの設定を選んであります。下の枠に曲をドラッグするだけで始まります。"}</p>
+          <p class="box-desc">${detail ? "処理する装置・品質・分け方をそれぞれ選べます。" : "おすすめの設定を選んであります。ほとんどの場合、このままで大丈夫です。"}</p>
           <div class="ready">${icon("check")}準備完了。曲をドラッグしてください</div>
           <div class="set-grid">
             <div class="set"><div class="ck">${icon("check")}</div><div><b>処理する装置</b><span>${esc(devLabel)}</span></div>
@@ -296,21 +308,8 @@ async function viewSeparate() {
             <div class="set"><div class="ck">${icon("check")}</div><div><b>品質</b><span>${{ low: "低・速さ優先", medium: "中・バランス（おすすめ）", high: "高・音質優先（RoFormer）" }[s.quality]}</span></div>
               <div class="seg">${["high", "medium", "low"].map(q => `<button data-q="${q}" aria-pressed="${s.quality === q}">${{ low: "低", medium: "中", high: "高" }[q]}</button>`).join("")}</div></div>
             <div class="set"><div class="ck">${icon("check")}</div><div><b>保存先</b><span>Hamoru Beat ／ data ／ library</span></div></div>
-            <div class="set wide"><div class="ck">${icon("check")}</div><div><b>分け方</b><span>歌い方に合わせて選んでください。あとから別の分け方でやり直すこともできます。</span>
-              <div class="mode-row" role="group" aria-label="分け方">
-                <button class="mode-card" data-mode="harmony" aria-pressed="${s.mode === "harmony"}"><b>ハモリ残し</b><span>メインの声だけ消す。ハモリは伴奏に残る</span></button>
-                <button class="mode-card" data-mode="inst" aria-pressed="${s.mode === "inst"}"><b>完全インスト</b><span>声をすべて消す。ハモリが邪魔な曲に</span></button>
-                <button class="mode-card" data-mode="three" aria-pressed="${s.mode === "three"}"><b>3トラック<span class="only">Hamoru だけ</span></b><span>メイン・ハモリ・伴奏を分け、ハモリだけ切り替え</span></button>
-              </div></div></div>
           </div>
-          <p class="hint">上の4項目がそろったら準備完了です。初めての方は「かんたんモード」のままで大丈夫です。</p>
-        </section>
-        <section class="box drop-box">
-          <h2 class="box-title">ローカル分離を始める</h2>
-          <p class="box-desc" style="margin:0">複数の曲やフォルダもまとめて追加できます。1曲10分まで。MP3・WAV・FLAC・M4A など一般的な形式に対応しています。</p>
-          <div class="drop" id="drop" tabindex="0" role="button" aria-label="音声ファイルを選ぶ">${icon("up")}<b>曲をここにドラッグ、またはクリックして選ぶ</b><span class="muted small">追加するとすぐに分離が始まります</span></div>
-          <input type="file" id="file" accept="audio/*,.flac,.m4a" multiple hidden>
-          <div class="jobs" id="jobs"></div>
+          <p class="hint">4項目すべてにチェックが付いていれば準備完了です。</p>
         </section>
       </div>
       <aside class="box flow" aria-label="はじめての流れ">
@@ -414,10 +413,10 @@ async function viewPlayer(id) {
         <div class="rec-card"><div class="mic">${icon("mic")}</div><div><b>録音</b><span>伴奏を流しながら録音（v1.x で追加）</span></div><a class="btn sm" href="#/roadmap">予定を見る</a></div>
         <section class="console" aria-label="ミキサー">
           <div class="console-head"><span>HAMORU CONSOLE ／ ミキサー</span><span>3トラック対応</span></div>
-          ${t.stems.map(s => `
+          ${t.stems.map((s, i) => `
             <div class="chan" id="ch-${s}">
               <button class="toggle" data-mute="${s}" aria-pressed="true" aria-label="${STEMS[s].name}のオン・オフ"></button>
-              <div class="nm"><b>${STEMS[s].name}</b><small>${STEMS[s].short} ・ ${s === "inst" && t.options?.mode === "harmony" ? "ハモリ込み" : STEMS[s].sub}</small></div>
+              <div class="nm"><b>${STEMS[s].name}</b><small>CH-${i + 1} ・ ${s === "inst" && t.options?.mode === "harmony" ? "ハモリ込み" : STEMS[s].sub}</small></div>
               <div class="fd"><input type="range" min="0" max="120" value="${Math.round(engine.levels[s] * 100)}" data-fader="${s}" aria-label="${STEMS[s].name}の音量"><div class="lvl"><i id="lvl-${s}"></i></div></div>
               <div class="pc" id="pc-${s}">${Math.round(engine.levels[s] * 100)}%</div>
             </div>`).join("")}
@@ -703,7 +702,7 @@ async function viewSettings() {
   try { [state.settings, state.system] = await Promise.all([api("/api/settings"), api("/api/system")]); }
   catch { $("#view").innerHTML = `<div class="box empty">サーバーに接続できません。run.py が起動しているか確認してください。</div>`; return; }
   const d = state.system.devices;
-  $("#deviceChip").innerHTML = `<div class="avatar">${icon("chip")}</div><div><b>${d.cuda ? "GPU で処理" : "CPU で処理"}</b><span>${esc(d.cuda ? d.gpu_name || "NVIDIA GPU" : "GPU は見つかりませんでした")}</span></div>`;
+  $("#deviceChip").innerHTML = `<div class="avatar">${icon("chip")}</div><div><b>${d.cuda ? "GPU で処理" : "CPU で処理"}</b><span>${esc(d.cuda ? d.gpu_name || "NVIDIA GPU" : "GPU なし")}</span></div>`;
   live.connect(); engine.setMaster(0.85);
   await refreshTracks(); await route();
   requestAnimationFrame(tick);
