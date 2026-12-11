@@ -14,7 +14,7 @@
 
 ![ホーム画面](docs/images/home.png)
 
-**実機デモ**：曲を入れる → GPU で分離 → 再生 → メインの声をオフにしてカラオケに（Windows・RTX 2060）
+**実機デモ**：曲を入れる → GPU で分離 → 再生 → メインの声をオフにしてカラオケに（Windows・RTX 2060、v1.1 の画面）
 
 ![実機デモ](docs/images/demo.gif)
 
@@ -49,8 +49,8 @@
     <td><img src="docs/images/real-separate.jpg" alt="ローカル分離画面（実機）"></td>
   </tr>
   <tr>
-    <td align="center">再生中：ミキサーでメインの声をオン／オフ（実機・RTX 2060）</td>
-    <td align="center">ローカル分離：40秒の曲を GPU で36秒で分離（実機）</td>
+    <td align="center">再生中：キー・BPM を自動で表示し、ミキサーでメインの声をオン／オフ（実機・RTX 2060）</td>
+    <td align="center">ローカル分離：5分10秒の曲を GPU で約1分で分離（実機）</td>
   </tr>
   <tr>
     <td><img src="docs/images/live.png" alt="配信用歌詞の設定画面"></td>
@@ -61,6 +61,8 @@
     <td align="center">オーバーレイ（ネオン・カラオケ）</td>
   </tr>
 </table>
+
+<sub>画面写真の曲：「心のツバサ」作詞・作曲・編曲 t.tam（フリー音楽素材 <a href="https://opentracks.com/bgm/detail/3733">OpenTracks（旧 DOVA-SYNDROME）</a>）。画面写真は v1.2 のもの。</sub>
 
 ### Hamoru Beat ならではのポイント
 

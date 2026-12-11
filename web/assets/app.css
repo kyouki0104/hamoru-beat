@@ -57,7 +57,7 @@ body { font-family: var(--ui); font-size: 14px; line-height: 1.6; color: var(--f
 button, input, select, textarea { font: inherit; color: inherit; }
 svg { width: 1em; height: 1em; flex: none; }
 a { color: inherit; text-decoration: none; }
-:focus-visible { outline: 2px solid var(--ice); outline-offset: 2px; border-radius: 6px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
 [hidden] { display: none !important; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--edge) 14%, transparent); border-radius: 10px; border: 3px solid transparent; background-clip: padding-box; }
@@ -595,3 +595,21 @@ table.lib { width: 100%; border-collapse: separate; border-spacing: 0 6px; margi
 .settings .win-btns { display: flex; gap: 10px; }
 .settings .win-btns .btn { height: 38px; padding: 0 18px; font-size: 13.5px; border-radius: 11px; }
 .settings .settings-head .tag { font-size: 12.5px; }
+
+/* v1.2.1：最大化中は「元に戻す」の記号（DEVLOG #47） */
+#winMax .ic-restore, html.maximized #winMax .ic-max { display: none; }
+html.maximized #winMax .ic-restore { display: block; }
+/* v1.2.1：設定の「翻訳」「このアプリについて」も「一般」と同じ形に */
+.settings .key-row { display: flex; gap: 10px; }
+.settings .key-row input { flex: 1; min-width: 0; height: 40px; padding: 0 14px; border-radius: 11px; border: 1px solid var(--line-2); background: var(--field); color: var(--frost); font-family: inherit; font-size: 14px; outline: none; }
+.settings .key-row input:focus { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+.settings .key-row .btn { height: 40px; border-radius: 11px; padding: 0 20px; }
+.settings .theme-row > .muted { font-size: 13.5px; line-height: 1.7; }
+.settings .title-logo { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent); }
+.settings .title-logo img { width: 20px; height: 20px; border-radius: 5px; }
+.settings .link { color: var(--accent); text-decoration: none; }
+.settings .link:hover { text-decoration: underline; }
+/* v1.2.1：ライトでは歌っていない行が薄すぎたので少し濃く */
+[data-theme="light"] .ly { opacity: .45; }
+[data-theme="light"] .ly.near { opacity: .72; }
+[data-theme="light"] .ly:hover { opacity: .8; }

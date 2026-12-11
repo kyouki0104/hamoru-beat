@@ -71,12 +71,12 @@ const initial = t => esc([...(t || "♪")][0]);
 
 // ---------- テーマ（v1.2・DEVLOG #18 #23） ----------
 const ACCENTS = [
-  ["ice", "アイスブルー", "#8fd3ff"], ["honey", "はちみつ", "#f2c66d"], ["sakura", "さくら", "#ff9ec4"],
+  ["sakura", "さくら", "#ff9ec4"], ["ice", "アイスブルー", "#8fd3ff"], ["honey", "はちみつ", "#f2c66d"],
   ["mint", "ミント", "#7fe0b8"], ["coral", "コーラル", "#ff9a85"], ["lavender", "ラベンダー", "#b9a4ff"],
 ];
 function applyTheme(theme = {}) {
   const mode = theme.mode === "light" ? "light" : "dark";
-  const accent = ACCENTS.some(a => a[0] === theme.accent) ? theme.accent : "ice";
+  const accent = ACCENTS.some(a => a[0] === theme.accent) ? theme.accent : "sakura";
   document.documentElement.dataset.theme = mode;
   document.documentElement.dataset.accent = accent;
   try { localStorage.setItem("hamoru.theme", JSON.stringify({ mode, accent })); } catch {}
@@ -737,7 +737,7 @@ const ROADMAP = [
     ["done", "v1.2 画面と一体のタイトルバー", "最小化・最大化・閉じるを上部バーに入れる"],
     ["done", "v1.2 画面の磨き込み", "押したときの反応、ジャケット表示、歌詞の見せ方、新しいロゴ"],
     ["plan", "v1.3 表示言語の切り替え", "画面の文字を日本語・中文から選べる"],
-    ["plan", "v1.3 歌詞の自動タイミング合わせ", "時間のない歌詞を貼るだけで、歌声を聞き取って時間を合わせる"],
+    ["plan", "v1.3 歌詞とジャケットの取り込み", "歌声を聞き取って歌詞の時間を合わせる。同じ曲のジャケットも探して付け替え"],
     ["plan", "v1.3 ふりがな表示", "日本語の歌詞に読みがなを自動で付ける"],
     ["plan", "v1.4 かんたんインストール", "インストーラー＋推論環境の自動ダウンロード"],
     ["plan", "v1.5 音程ガイド・採点／録音", "分離したボーカルとマイクの声を比べる。伴奏を流しながら録音"],
@@ -768,7 +768,7 @@ async function viewSettings() {
   const body = {
     general: `<section class="box"><h2 class="box-title">${icon("spark")}見た目</h2><p class="box-desc">画面の明るさとアクセント色を選べます。アクセント色は、選択中の項目・主なボタン・オンになっているスイッチなどに使われます。</p>
       <div class="theme-row"><span class="theme-lab">明るさ</span><div class="seg"><button data-mode="dark" aria-pressed="${(s.theme?.mode || "dark") === "dark"}">ダーク</button><button data-mode="light" aria-pressed="${s.theme?.mode === "light"}">ライト</button></div></div>
-      <div class="theme-row"><span class="theme-lab">アクセント色</span><div class="accents">${ACCENTS.map(([k, name, c]) => `<button class="accent-opt" data-accent="${k}" aria-pressed="${(s.theme?.accent || "ice") === k}" style="--sw:${c}"><i></i><span>${name}</span></button>`).join("")}</div></div></section>
+      <div class="theme-row"><span class="theme-lab">アクセント色</span><div class="accents">${ACCENTS.map(([k, name, c]) => `<button class="accent-opt" data-accent="${k}" aria-pressed="${(s.theme?.accent || "sakura") === k}" style="--sw:${c}"><i></i><span>${name}</span></button>`).join("")}</div></div></section>
       <section class="box"><h2 class="box-title">${icon("expand")}起動時のウィンドウの大きさ</h2><p class="box-desc">アプリを開いたときの幅と高さです。使っている途中は自由に変えられますが、その大きさは覚えません。次に起動したときから反映されます。</p>
       <div class="theme-row"><span class="theme-lab">大きさ</span><div class="seg"><button data-winmode="auto" aria-pressed="${(s.window?.mode || "auto") === "auto"}">自動（画面に合わせる）</button><button data-winmode="fixed" aria-pressed="${s.window?.mode === "fixed"}">指定する</button></div></div>
       <div class="theme-row win-fixed" ${s.window?.mode === "fixed" ? "" : "hidden"}><span class="theme-lab">幅 × 高さ</span>
@@ -778,16 +778,19 @@ async function viewSettings() {
       <section class="box"><h2 class="box-title">${icon("lang")}訳詞の言語</h2><p class="box-desc">再生画面と配信用歌詞の両方に反映されます。訳は曲ごとに保存され、切り替えても消えません。</p>
       <div class="theme-row"><span class="theme-lab">表示する訳</span><div class="seg"><button data-lang="ja" aria-pressed="${s.language === "ja"}">日本語（原文＋日本語訳）</button><button data-lang="zh" aria-pressed="${s.language === "zh"}">中文（原文＋中文翻译）</button></div></div></section>`,
     translate: `<section class="box"><h2 class="box-title">${icon("spark")}自動翻訳（Claude API）</h2><p class="box-desc">API キーはこのパソコンの data/settings.json にだけ保存されます。翻訳するときだけ、歌詞の文字が Anthropic の API に送られます。キーがなくても、訳詞の手入力は使えます。</p>
-      <div style="display:flex;gap:8px"><input type="password" id="apiKey" placeholder="${s.has_api_key ? "保存済み（変更する場合のみ入力）" : "sk-ant-…"}" style="flex:1" autocomplete="off"><button class="btn" id="saveKey">保存</button>${s.has_api_key ? `<button class="btn ghost" id="delKey">削除</button>` : ""}</div>
-      <p style="margin:12px 0 0">${sys?.translation_ready ? `<span class="tag ok">使えます</span>` : `<span class="tag">未設定</span>`}</p></section>`,
+      <div class="theme-row"><span class="theme-lab">API キー</span><div class="key-row"><input type="password" id="apiKey" placeholder="${s.has_api_key ? "保存済み（変更する場合のみ入力）" : "sk-ant-…"}" autocomplete="off"><button class="btn primary" id="saveKey">保存</button>${s.has_api_key ? `<button class="btn ghost" id="delKey">削除</button>` : ""}</div></div>
+      <div class="theme-row"><span class="theme-lab">状態</span><span>${sys?.translation_ready ? `<span class="tag ok">使えます</span>` : `<span class="tag">未設定</span>`}</span></div></section>`,
     device: `<section class="box"><h2 class="box-title">${icon("chip")}処理環境</h2>
       <div class="srow"><span>GPU</span><span class="muted">${sys?.devices?.cuda ? esc(sys.devices.gpu_name || "NVIDIA GPU") : "見つかりません（CPU で処理）"}</span></div>
       <div class="srow"><span>保存先</span><span class="muted">Hamoru Beat ／ data</span></div>
       <div class="srow"><span>分離エンジン</span><span class="muted">audio-separator（UVR / RoFormer モデル）</span></div>
       <div class="srow"><span>キー解析</span><span class="muted">librosa ＋ Krumhansl–Schmuckler 法</span></div></section>`,
-    about: `<section class="box"><h2 class="box-title"><img src="/assets/icon.svg" width="22" height="22" alt="" style="border-radius:6px">Hamoru Beat v${esc(sys?.version || "")}</h2>
-      <p class="box-desc" style="margin-bottom:10px">開発：遊星（YUSEI）。歌配信をする自分自身の不便さから作り始めた、個人制作のオープンソースです。</p>
-      <p class="muted small" style="margin:0">音源分離には audio-separator（MIT）と Ultimate Vocal Remover コミュニティのモデル、解析には librosa（ISC）を使っています。配信サービスの暗号化された音源には対応していません。</p></section>`,
+    about: `<section class="box"><h2 class="box-title"><span class="title-logo"><img src="/assets/icon.svg" alt=""></span>Hamoru Beat v${esc(sys?.version || "")}</h2>
+      <p class="box-desc">歌配信をする自分自身の不便さから作り始めた、個人制作のオープンソースです。</p>
+      <div class="theme-row"><span class="theme-lab">開発</span><span>遊星（YUSEI）</span></div>
+      <div class="theme-row"><span class="theme-lab">ソースコード</span><a class="link" href="https://github.com/kyouki0104/hamoru-beat" target="_blank" rel="noopener">github.com/kyouki0104/hamoru-beat</a></div>
+      <div class="theme-row"><span class="theme-lab">使っている技術</span><span class="muted">音源分離に audio-separator（MIT）と Ultimate Vocal Remover コミュニティのモデル、解析に librosa（ISC）</span></div>
+      <div class="theme-row"><span class="theme-lab">対応していないもの</span><span class="muted">配信サービスの暗号化された音源</span></div></section>`,
   };
   $("#view").innerHTML = `<div class="settings">
     <div class="settings-head"><div><h1 class="page-title">設定</h1><p class="page-lead">よく使う設定をまとめています。</p></div><span class="tag">v${esc(sys?.version || "")}</span></div>
