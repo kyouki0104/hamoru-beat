@@ -236,6 +236,13 @@ def _run_job(track_id: str, options: dict) -> None:
     timings["analysis"] = round(time.perf_counter() - t0, 1)
     library.update_meta(track_id, timings=timings)
     library.update_meta(track_id, status="done", progress=100, step="完了")
+    # v1.3：曲名から歌詞とジャケットを探し、迷わず決められるときだけ自動で付ける（DEVLOG #48）
+    try:
+        from .autofill import auto_fill
+
+        auto_fill(track_id)
+    except Exception as e:
+        library.update_meta(track_id, match={"status": "error", "error": str(e)[:200]})
 
 
 def preset_models(quality: str) -> dict[str, str]:

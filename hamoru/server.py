@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import platform
 import shutil
 import tempfile
 from pathlib import Path
@@ -18,7 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import __version__, library, lyrics as lrc, separation, translate
+from . import __version__, align, autofill, library, playlists, lyrics as lrc, match, separation, translate
 from .config import MODEL_PRESETS, SUPPORTED_EXT, WEB_DIR, ensure_dirs, load_settings, save_settings
 
 app = FastAPI(title="Hamoru Beat", version=__version__)
@@ -72,6 +73,9 @@ def system() -> dict:
         "presets": {k: v["label"] for k, v in MODEL_PRESETS.items()},
         "translation_ready": bool(translate.api_key(s)),
         "queue": separation.queue_size(),
+        # v1.3：不具合の報告に添える環境（ユーザー名やファイルの場所は含めない）
+        "platform": f"{platform.system()} {platform.release()} ({platform.machine()})",
+        "python": platform.python_version(),
     }
 
 
@@ -111,7 +115,53 @@ def track(track_id: str) -> dict:
 @app.delete("/api/tracks/{track_id}")
 def delete(track_id: str) -> dict:
     library.delete_track(track_id)
+    playlists.remove_track_everywhere(track_id)
     return {"ok": True}
+
+
+# ---------- 歌単（v1.3・DEVLOG #64） ----------
+class PlaylistBody(BaseModel):
+    name: str
+
+
+class PlaylistTracksBody(BaseModel):
+    add: list[str] = []
+    remove: list[str] = []
+
+
+def _pl_call(fn, *a):
+    try:
+        return fn(*a)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except KeyError as e:
+        raise HTTPException(404, str(e).strip("'"))
+
+
+@app.get("/api/playlists")
+def get_playlists() -> list[dict]:
+    return playlists.list_all({t["id"] for t in library.list_tracks()})
+
+
+@app.post("/api/playlists")
+def new_playlist(body: PlaylistBody) -> dict:
+    return _pl_call(playlists.create, body.name)
+
+
+@app.patch("/api/playlists/{pid}")
+def rename_playlist(pid: str, body: PlaylistBody) -> dict:
+    return _pl_call(playlists.rename, pid, body.name)
+
+
+@app.delete("/api/playlists/{pid}")
+def delete_playlist(pid: str) -> dict:
+    playlists.delete(pid)
+    return {"ok": True}
+
+
+@app.post("/api/playlists/{pid}/tracks")
+def playlist_tracks(pid: str, body: PlaylistTracksBody) -> dict:
+    return _pl_call(playlists.edit_tracks, pid, body.add, body.remove)
 
 
 @app.post("/api/separate")
@@ -161,6 +211,7 @@ class TrackPatch(BaseModel):
     lyric_offset: float | None = None
     lyric_fs: int | None = None
     lyric_color: str | None = None
+    match_seen: bool | None = None
 
 
 @app.patch("/api/tracks/{track_id}")
@@ -205,6 +256,112 @@ def analyze(track_id: str) -> dict:
 
 
 # ---------- 歌詞・翻訳 ----------
+# ---------- 歌詞とジャケットの取り込み（v1.3・DEVLOG #48） ----------
+def _query(track_id: str, title: str | None, artist: str | None) -> tuple[dict, str, str]:
+    try:
+        meta = library.read_meta(track_id)
+    except (ValueError, FileNotFoundError):
+        raise HTTPException(404, "曲が見つかりません")
+    t = (title if title is not None else match.clean_query_title(meta.get("title", ""))).strip()
+    a = (artist if artist is not None else meta.get("artist", "")).strip()
+    if not t:
+        raise HTTPException(400, "曲名を入力してください")
+    return meta, t, a
+
+
+@app.get("/api/tracks/{track_id}/match")
+def find_match(track_id: str, title: str | None = None, artist: str | None = None) -> dict:
+    meta, t, a = _query(track_id, title, artist)
+    try:
+        cands = match.find(t, a, meta.get("duration"))
+    except Exception as e:
+        raise HTTPException(502, f"検索できませんでした（インターネットの接続を確認してください）：{e}")
+    return {"title": t, "artist": a, "duration": meta.get("duration"), "candidates": [c.to_dict() for c in cands]}
+
+
+class ApplyBody(BaseModel):
+    id: str
+    cover_url: str = ""
+    use_lyrics: bool = True
+    use_cover: bool = True
+    artist: str = ""
+    mode: str = "auto"  # auto / synced / align
+    duration: float | None = None
+    store_url: str = ""
+    cover_source: str = ""
+
+
+@app.post("/api/tracks/{track_id}/match/apply")
+def apply_match(track_id: str, body: ApplyBody) -> dict:
+    try:
+        library.read_meta(track_id)
+    except (ValueError, FileNotFoundError):
+        raise HTTPException(404, "曲が見つかりません")
+    if body.cover_url and not match.cover_url_allowed(body.cover_url):
+        raise HTTPException(400, "このジャケットの URL は使えません")
+    try:
+        done = autofill.apply_candidate(track_id, body.id, body.cover_url, body.use_lyrics, body.use_cover,
+                                        artist=body.artist, mode=body.mode, cand_duration=body.duration,
+                                        store_url=body.store_url, cover_source=body.cover_source or "online")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:
+        raise HTTPException(502, f"取り込めませんでした：{e}")
+    meta = library.update_meta(track_id, match={**(library.read_meta(track_id).get("match") or {}), "status": "chosen"})
+    return {"applied": done, "track": meta}
+
+
+@app.post("/api/tracks/{track_id}/cover")
+async def upload_cover(track_id: str, file: UploadFile = File(...)) -> dict:
+    try:
+        library.read_meta(track_id)
+    except (ValueError, FileNotFoundError):
+        raise HTTPException(404, "曲が見つかりません")
+    data = await file.read(match.MAX_COVER_BYTES + 1)
+    if len(data) > match.MAX_COVER_BYTES:
+        raise HTTPException(400, "画像が大きすぎます（8MB まで）")
+    ext = match.image_ext(data)
+    if not ext:
+        raise HTTPException(400, "JPG・PNG・WebP の画像を選んでください")
+    return library.set_cover(track_id, data, ext, source="user")
+
+
+@app.delete("/api/tracks/{track_id}/cover")
+def remove_cover(track_id: str) -> dict:
+    try:
+        library.read_meta(track_id)
+    except (ValueError, FileNotFoundError):
+        raise HTTPException(404, "曲が見つかりません")
+    return library.reset_cover(track_id)
+
+
+class AlignBody(BaseModel):
+    text: str | None = None  # 省略すると保存済みの時間なし歌詞を使う
+
+
+@app.post("/api/tracks/{track_id}/align")
+def start_align(track_id: str, body: AlignBody) -> dict:
+    try:
+        library.read_meta(track_id)
+    except (ValueError, FileNotFoundError):
+        raise HTTPException(404, "曲が見つかりません")
+    text = body.text
+    if text is None:
+        p = library.track_dir(track_id) / "lyrics_plain.txt"
+        text = p.read_text(encoding="utf-8") if p.exists() else ""
+    try:
+        return align.start(track_id, text)
+    except (ValueError, FileNotFoundError) as e:
+        raise HTTPException(400, str(e))
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
+
+
+@app.get("/api/align/status")
+def align_status() -> dict:
+    return {"available": align.available()}
+
+
 class LyricsBody(BaseModel):
     lrc: str
 

@@ -52,6 +52,7 @@ def new_track(source: Path, title: str, artist: str = "") -> dict[str, Any]:
         "title": title,
         "artist": artist or tags["artist"] or "",
         "has_cover": bool(tags["cover"]),
+        "cover_source": "embedded" if tags["cover"] else None,
         "created_at": time.time(),
         "status": "queued",
         "stems": [],
@@ -106,6 +107,33 @@ def cover_path(track_id: str) -> Path | None:
     for p in track_dir(track_id).glob("cover.*"):
         return p
     return None
+
+
+def set_cover(track_id: str, data: bytes, ext: str, source: str, store_url: str = "") -> dict[str, Any]:
+    """ジャケットを差し替える（v1.3）。曲に埋め込まれていた元の画像は「元に戻す」用に残す。"""
+    d = track_dir(track_id)
+    meta = read_meta(track_id)
+    cur = cover_path(track_id)
+    if cur and meta.get("cover_source", "embedded") == "embedded" and not list(d.glob("orig_cover.*")):
+        cur.replace(d / f"orig_cover{cur.suffix}")
+    for p in d.glob("cover.*"):
+        p.unlink(missing_ok=True)
+    (d / f"cover{ext}").write_bytes(data)
+    # iTunes のジャケットは、その曲のストアのページも覚えておき、ジャケットの近くに出す（Apple の決まり・DEVLOG #62）
+    return update_meta(track_id, has_cover=True, cover_source=source, cover_store_url=store_url or None,
+                       cover_rev=int(time.time() * 1000))
+
+
+def reset_cover(track_id: str) -> dict[str, Any]:
+    """埋め込みの画像があればそれに、なければ波形の絵に戻す。"""
+    d = track_dir(track_id)
+    for p in d.glob("cover.*"):
+        p.unlink(missing_ok=True)
+    orig = next(iter(d.glob("orig_cover.*")), None)
+    if orig:
+        orig.replace(d / f"cover{orig.suffix}")
+        return update_meta(track_id, has_cover=True, cover_source="embedded", cover_store_url=None, cover_rev=int(time.time() * 1000))
+    return update_meta(track_id, has_cover=False, cover_source=None, cover_store_url=None, cover_rev=int(time.time() * 1000))
 
 
 def stem_path(track_id: str, stem: str) -> Path:
