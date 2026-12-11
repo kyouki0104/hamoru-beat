@@ -98,26 +98,21 @@ def _set_app_id() -> None:
 
 
 def _set_window_icon() -> None:
-    """ウィンドウとタスクバーのアイコンを Hamoru Beat のロゴにし、タイトルバーを暗い色にする（Windows）。"""
+    """ウィンドウとタスクバーのアイコンを Hamoru Beat のロゴにする（Windows）。
+
+    タイトルバーは v1.1 では Windows 標準のまま。v1.2 で枠なしウィンドウにして、画面と一体のタイトルバーにする（DEVLOG #21）。
+    """
     if os.name != "nt":
         return
     user32 = ctypes.windll.user32
     hwnd = 0
-    for _ in range(50):
+    for _ in range(200):  # 初回は WebView2 の準備で時間がかかることがあるので最大20秒待つ
         hwnd = user32.FindWindowW(None, TITLE)
         if hwnd:
             break
         time.sleep(0.1)
     if not hwnd:
         return
-    # Windows 10/11 の白いタイトルバーが暗い画面から浮いて見えるので、ダークモードのタイトルバーにする
-    try:
-        dark = ctypes.c_int(1)
-        for attr in (20, 19):  # DWMWA_USE_IMMERSIVE_DARK_MODE（古い Windows 10 は 19）
-            if ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(dark), ctypes.sizeof(dark)) == 0:
-                break
-    except Exception:
-        pass
     if not ICON.exists():
         return
     IMAGE_ICON, LR_LOADFROMFILE, WM_SETICON = 1, 0x10, 0x80
@@ -125,6 +120,40 @@ def _set_window_icon() -> None:
         h = user32.LoadImageW(None, str(ICON), IMAGE_ICON, size, size, LR_LOADFROMFILE)
         if h:
             user32.SendMessageW(hwnd, WM_SETICON, which, h)
+
+
+def focus_existing_window() -> bool:
+    """Hamoru Beat のウィンドウがもう開いていれば、最小化を戻して前面に出す（2重に開かない、v1.1）。"""
+    if os.name != "nt":
+        return False
+    user32 = ctypes.windll.user32
+    hwnd = user32.FindWindowW(None, TITLE)
+    if not hwnd:
+        return False
+    SW_RESTORE = 9
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, SW_RESTORE)
+    user32.SetForegroundWindow(hwnd)
+    return True
+
+
+_instance_mutex = None
+
+
+def another_instance_running() -> bool:
+    """Hamoru Beat のアプリ画面がすでに起動しているか（起動の途中も含む）。
+
+    Windows の名前付きミューテックスを使う。ウィンドウを探すだけだと、1つ目がまだ準備中のときに
+    2回目のダブルクリックをすると見つからず、ウィンドウが2つ開いてしまった（DEVLOG #22）。
+    """
+    global _instance_mutex
+    if os.name != "nt":
+        return False
+    ERROR_ALREADY_EXISTS = 183
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateMutexW.restype = ctypes.c_void_p
+    _instance_mutex = kernel32.CreateMutexW(None, False, "Local\\HamoruBeat.App")
+    return ctypes.get_last_error() == ERROR_ALREADY_EXISTS
 
 
 def open_in_browser(reason: str) -> None:
@@ -149,8 +178,17 @@ def main() -> None:
         return
 
     server = None
+    if another_instance_running():
+        # 1つ目がまだ準備中かもしれないので、ウィンドウが出てくるまで最大20秒待ってから前面に出す
+        for _ in range(100):
+            if focus_existing_window():
+                logging.info("すでに開いているウィンドウを前面に出しました")
+                return
+            time.sleep(0.2)
+        logging.info("もう1つの Hamoru Beat が起動中のため、何もせずに終了します")
+        return
     if server_running():
-        logging.info("サーバーはすでに起動しています。ウィンドウだけ開きます")
+        logging.info("サーバーはすでに起動しています（ブラウザ版など）。ウィンドウだけ開きます")
     elif port_in_use():
         raise SystemExit(f"ポート {PORT} を別のアプリが使っています")
     else:
