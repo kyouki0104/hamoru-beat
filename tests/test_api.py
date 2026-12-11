@@ -25,7 +25,7 @@ def test_pages_and_system():
     assert client.get("/").status_code == 200
     assert client.get("/live").status_code == 200
     sys = client.get("/api/system").json()
-    assert sys["version"] == "1.1.0"
+    assert sys["version"] == "1.2.0"
     assert set(sys["presets"]) == {"low", "medium", "high"}
 
 
@@ -72,3 +72,9 @@ def test_websocket_relays_lyrics_to_overlay():
         assert overlay.receive_json()["title"] == "テスト"
         player.send_json({"type": "state", "t": 12.3, "playing": True})
         assert overlay.receive_json()["t"] == 12.3
+
+
+def test_ui_files_are_not_cached():
+    # 更新後に古い見た目が残らないよう、画面のファイルは毎回確認させる（v1.2・DEVLOG #27）
+    for path in ("/", "/assets/app.css", "/assets/app.js"):
+        assert client.get(path).headers.get("cache-control") == "no-cache"

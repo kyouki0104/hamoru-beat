@@ -26,6 +26,20 @@ ensure_dirs()
 app.mount("/assets", StaticFiles(directory=WEB_DIR / "assets"), name="assets")
 
 
+@app.middleware("http")
+async def _no_stale_ui(request, call_next):
+    """画面のファイル（HTML・CSS・JS）を毎回確認させる（v1.2）。
+
+    アプリ画面（WebView2）が古い CSS を覚えたままになり、更新後も見た目が変わらないことがあったため（DEVLOG #27）。
+    ローカルなので、毎回確認しても遅くならない。
+    """
+    response = await call_next(request)
+    path = request.url.path
+    if path in ("/", "/live") or path.startswith("/assets/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
 @app.on_event("shutdown")
 def _shutdown() -> None:
     separation.stop_worker()  # 常駐している分離ワーカーを止めて GPU メモリを返す（v1.1）
@@ -153,6 +167,17 @@ class TrackPatch(BaseModel):
 def patch_track(track_id: str, body: TrackPatch) -> dict:
     patch = {k: v for k, v in body.model_dump().items() if v is not None}
     return library.update_meta(track_id, **patch)
+
+
+@app.get("/api/tracks/{track_id}/cover")
+def get_cover(track_id: str):
+    try:
+        p = library.cover_path(track_id)
+    except ValueError:
+        raise HTTPException(404)
+    if not p:
+        raise HTTPException(404, "ジャケット画像がありません")
+    return FileResponse(p, headers={"Cache-Control": "max-age=86400"})
 
 
 @app.get("/api/tracks/{track_id}/stems/{stem}")

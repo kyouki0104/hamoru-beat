@@ -11,3 +11,4 @@ librosa>=0.10
 audioread>=3.0
 audio-separator[gpu]>=0.30
 pywebview>=5.0
+mutagen>=1.47
