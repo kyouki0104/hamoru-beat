@@ -73,15 +73,15 @@ def build_result(tonic: int, mode: str, scores: list[tuple[float, int, str]]) ->
     )
 
 
-def analyze_file(path: str, max_seconds: float = 180.0) -> KeyResult:
+def analyze_file(path: str, max_seconds: float = 90.0) -> KeyResult:
     """音声ファイルからキーと BPM を推定する。"""
     import librosa  # 重いので遅延 import
 
     y, sr = librosa.load(path, sr=22050, mono=True, duration=max_seconds)
     if y.size == 0 or float(np.abs(y).max()) < 1e-4:
         raise ValueError("音声が無音か短すぎます")
-    y_harm = librosa.effects.harmonic(y)
-    chroma = librosa.feature.chroma_cqt(y=y_harm, sr=sr)
+    # 伴奏はすでにボーカルを除いてあるので、重い倍音分離（HPSS）は省く（DEVLOG #13）
+    chroma = librosa.feature.chroma_cqt(y=y, sr=sr, hop_length=2048)
     tonic, mode, _, scores = estimate_key_from_chroma(chroma.mean(axis=1))
     result = build_result(tonic, mode, scores)
     try:

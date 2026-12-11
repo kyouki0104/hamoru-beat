@@ -19,12 +19,17 @@ LIBRARY_DIR = DATA_DIR / "library"
 MODELS_DIR = DATA_DIR / "models"
 UPLOAD_DIR = DATA_DIR / "uploads"
 SETTINGS_PATH = DATA_DIR / "settings.json"
+LOG_DIR = DATA_DIR / "logs"
 
 MAX_DURATION_SEC = 10 * 60  # 1曲あたり最大10分
 SUPPORTED_EXT = {".mp3", ".wav", ".flac", ".m4a", ".ogg", ".aac", ".aiff", ".aif"}
 
 # 分離モデルのプリセット。モデル名は audio-separator のモデル一覧に準拠。
 # 品質ごとに「ボーカル分離用」と「カラオケ（メイン/ハモリ分離）用」を持つ。
+#
+# GPU（NVIDIA）用は PyTorch で動く RoFormer モデルを使う。ONNX のモデルは onnxruntime と
+# CUDA の版が合わないと、GPU があっても黙って CPU で動いてしまうため（DEVLOG #13）。
+# CPU 用は、CPU でも比較的速い ONNX（MDX-Net）モデルを使う。
 MODEL_PRESETS: dict[str, dict[str, str]] = {
     "low": {
         "label": "低（速い）",
@@ -40,6 +45,24 @@ MODEL_PRESETS: dict[str, dict[str, str]] = {
         "label": "高（高音質・遅い）",
         "vocals": "model_bs_roformer_ep_317_sdr_12.9755.ckpt",
         "karaoke": "mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt",
+    },
+}
+
+GPU_MODEL_PRESETS: dict[str, dict] = {
+    "low": {
+        "vocals": "model_bs_roformer_ep_317_sdr_12.9755.ckpt",
+        "karaoke": "mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt",
+        "overlap": 2,
+    },
+    "medium": {
+        "vocals": "model_bs_roformer_ep_317_sdr_12.9755.ckpt",
+        "karaoke": "mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt",
+        "overlap": 4,
+    },
+    "high": {
+        "vocals": "model_bs_roformer_ep_317_sdr_12.9755.ckpt",
+        "karaoke": "mel_band_roformer_karaoke_becruily.ckpt",
+        "overlap": 8,
     },
 }
 
@@ -65,7 +88,7 @@ _lock = threading.Lock()
 
 
 def ensure_dirs() -> None:
-    for d in (DATA_DIR, LIBRARY_DIR, MODELS_DIR, UPLOAD_DIR):
+    for d in (DATA_DIR, LIBRARY_DIR, MODELS_DIR, UPLOAD_DIR, LOG_DIR):
         d.mkdir(parents=True, exist_ok=True)
 
 

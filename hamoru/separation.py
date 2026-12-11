@@ -18,6 +18,7 @@ import queue
 import subprocess
 import sys
 import threading
+import time
 import traceback
 from pathlib import Path
 
@@ -101,6 +102,7 @@ def _run_job(track_id: str, options: dict) -> None:
     library.update_meta(track_id, status="processing", progress=3, step="モデルを準備中", duration=round(dur, 2))
 
     env = os.environ.copy()
+    env["PYTHONIOENCODING"] = "utf-8"  # Windows の既定コードページによる文字化けを防ぐ（DEVLOG #12）
     if options.get("device") == "cpu":
         env["CUDA_VISIBLE_DEVICES"] = ""
     payload = json.dumps(
@@ -133,8 +135,10 @@ def _run_job(track_id: str, options: dict) -> None:
                 continue
             if msg.get("type") == "progress":
                 library.update_meta(track_id, progress=msg["progress"], step=msg["step"])
+            elif msg.get("type") == "engine":
+                library.update_meta(track_id, engine=msg["engine"])
             elif msg.get("type") == "done":
-                library.update_meta(track_id, stems=msg["stems"])
+                library.update_meta(track_id, stems=msg["stems"], timings=msg.get("timings", {}))
             elif msg.get("type") == "error":
                 last_error = msg["message"]
     code = proc.wait()
@@ -143,6 +147,7 @@ def _run_job(track_id: str, options: dict) -> None:
 
     # 分離後の伴奏からキーと BPM を推定（ボーカルがない方が精度が高い）
     library.update_meta(track_id, progress=96, step="キーとBPMを解析中")
+    t0 = time.perf_counter()
     try:
         from .analysis import analyze_file
 
@@ -150,6 +155,10 @@ def _run_job(track_id: str, options: dict) -> None:
         library.update_meta(track_id, key=res.to_dict())
     except Exception as e:
         library.update_meta(track_id, key=None, key_error=str(e))
+    meta = library.read_meta(track_id)
+    timings = dict(meta.get("timings") or {})
+    timings["analysis"] = round(time.perf_counter() - t0, 1)
+    library.update_meta(track_id, timings=timings)
     library.update_meta(track_id, status="done", progress=100, step="完了")
 
 

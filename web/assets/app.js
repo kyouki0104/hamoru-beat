@@ -348,13 +348,23 @@ async function upload(files) {
     await refreshTracks(); renderJobs(); renderFlow();
   } catch (e) { toast(e.message, true); }
 }
+// 処理した装置と所要時間（DEVLOG #13）
+function jobInfo(t) {
+  const parts = [];
+  if (t.status === "done" && t.engine) parts.push(t.engine.label);
+  if (t.status === "done" && t.timings) {
+    const total = (t.timings.separation_total || 0) + (t.timings.analysis || 0);
+    if (total) parts.push(`${Math.floor(total / 60)}分${Math.round(total % 60)}秒`);
+  }
+  return parts.length ? ` ・ ${parts.map(esc).join(" ・ ")}` : "";
+}
 function renderJobs() {
   const box = $("#jobs"); if (!box) return;
   const recent = state.tracks.filter(t => t.status !== "done" || Date.now() / 1000 - t.created_at < 3600).slice(0, 8);
   box.innerHTML = recent.map(t => `
     <div class="job ${t.status === "error" ? "error" : ""}">
       <div><div class="job-title">${esc(t.title)}</div>
-      <div class="job-step">${t.status === "error" ? esc(t.error || "エラー") : esc(t.step || "待機中")}${t.key ? ` ・ KEY ${esc(t.key.label)}${t.key.bpm ? ` ・ BPM ${Math.round(t.key.bpm)}` : ""}` : ""}</div></div>
+      <div class="job-step">${t.status === "error" ? esc(t.error || "エラー") : esc(t.step || "待機中")}${t.key ? ` ・ KEY ${esc(t.key.label)}${t.key.bpm ? ` ・ BPM ${Math.round(t.key.bpm)}` : ""}` : ""}${jobInfo(t)}</div></div>
       <div>${t.status === "done" ? `<button class="btn sm primary" data-open="${t.id}">${icon("play")}再生する</button>` : `<span class="tag ${t.status === "error" ? "amber" : "ice"}">${t.status === "error" ? "失敗" : `${t.progress || 0}%`}</span>`}</div>
       <div class="bar"><i style="width:${t.status === "done" ? 100 : t.progress || 0}%"></i></div>
     </div>`).join("");
