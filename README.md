@@ -93,11 +93,15 @@ GPU がない場合は、`requirements.txt` の `audio-separator[gpu]` を `audi
 
 ### 3. 起動
 
+`start.bat` をダブルクリックすると、Hamoru Beat が**専用のアプリ画面**で開きます（v1.1〜）。
+`make-shortcut.bat` を1回実行すると、デスクトップに「Hamoru Beat」のアイコンができます。
+
 ```powershell
-python run.py
+pythonw app.py        # アプリ画面で起動
+python run.py         # ブラウザで起動（v1.0 と同じ。start-browser.bat でも可）
 ```
 
-ブラウザで `http://127.0.0.1:17890/` が開きます。Windows では `start.bat` をダブルクリックしても起動できます。
+アプリ画面は Microsoft Edge WebView2 で表示します（Windows 10 / 11 には標準で入っています）。表示できない環境では、自動でブラウザ版に切り替わります。
 
 ### 4. 配信に歌詞を映す（OBS）
 
@@ -108,11 +112,11 @@ python run.py
 ## しくみ
 
 ```
-ブラウザ（UI・Web Audio ミキサー）
+アプリ画面（pywebview）またはブラウザ（UI・Web Audio ミキサー）
    │  REST / WebSocket
    ▼
 FastAPI サーバー（hamoru/server.py）
-   ├─ 分離キュー → 別プロセスのワーカー（audio-separator / UVR・RoFormer モデル）
+   ├─ 分離キュー → 常駐ワーカー（audio-separator / UVR・RoFormer モデル。モデルは曲をまたいで使い回す）
    ├─ キー・BPM 解析（librosa）
    ├─ 歌詞（LRC パーサー）・訳詞キャッシュ・Claude API 翻訳（任意）
    └─ WebSocket 中継 ──▶ /live オーバーレイ（OBS ブラウザソース）
@@ -130,8 +134,9 @@ FastAPI サーバー（hamoru/server.py）
 | 状態 | バージョン | 機能 |
 |---|---|---|
 | ✅ 開発完了 | v1.0 | ローカル分離（3モード）、ミキサー、キー・BPM 解析、歌詞同期、日本語訳/中文訳、配信用歌詞オーバーレイ |
-| 📋 開発予定 | v1.x | **かんたんインストール（v1.1 に前倒し）**、歌詞の自動タイミング合わせ（Whisper）、ふりがな、音程ガイド・採点、録音、区間ごとのハモリ切り替え、字幕スタイル追加 |
-| 📋 開発予定 | v2.x | リアルタイム・ピッチ補正（DAW 不要）、WASAPI 高音質出力、デスクトップ歌詞・ショートカット、UI 多言語化 |
+| 🚧 開発中 | v1.1 | 独立したアプリ画面、分離の高速化 |
+| 📋 開発予定 | v1.2〜v1.7 | テーマカラー・表示言語、歌詞の自動タイミング合わせ・ふりがな、かんたんインストール、音程ガイド・録音、ハモリの区間切り替え・字幕スタイル、スマホをリモコンに |
+| 📋 開発予定 | v2.x | 高音質出力、ショートカット、英語対応、スマホで練習 |
 
 詳しくは [docs/ROADMAP.md](docs/ROADMAP.md) を見てください。
 

@@ -1,4 +1,4 @@
-# Hamoru Beat v1.0 - runtime dependencies
+# Hamoru Beat v1.1 - runtime dependencies
 # Keep this file ASCII-only: pip on Chinese/Japanese Windows may read it with GBK/CP932.
 # For NVIDIA GPUs, install the CUDA build of PyTorch first (see README).
 fastapi>=0.110
@@ -10,3 +10,4 @@ soundfile>=0.12
 librosa>=0.10
 audioread>=3.0
 audio-separator[gpu]>=0.30
+pywebview>=5.0

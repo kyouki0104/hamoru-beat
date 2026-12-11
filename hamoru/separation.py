@@ -8,6 +8,9 @@
 
 重いモデル推論は別プロセス（worker）で実行する。GPU メモリを確実に解放でき、
 CPU / GPU の切り替えも環境変数で確実に効かせられるため。
+
+v1.1 から worker は常駐し、読み込んだモデルを次の曲でも使い回す（DEVLOG #13）。
+しばらく使われないと worker を終了して GPU メモリを返す。
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ from . import library
 from .config import MAX_DURATION_SEC, MODEL_PRESETS, MODELS_DIR, PROJECT_ROOT
 
 _jobs: "queue.Queue[tuple[str, dict]]" = queue.Queue()
+IDLE_SECONDS = 10 * 60  # この時間だれも分離しなければ worker を止めて GPU メモリを返す
 _worker_started = False
 _start_lock = threading.Lock()
 
@@ -77,9 +81,98 @@ def _ensure_worker() -> None:
             _worker_started = True
 
 
+class WorkerProcess:
+    """常駐する分離ワーカー。1行1曲の JSON を送り、"@@{json}" の進捗を読む。"""
+
+    def __init__(self, device: str):
+        self.device = device
+        env = os.environ.copy()
+        env["PYTHONIOENCODING"] = "utf-8"  # Windows の既定コードページによる文字化けを防ぐ（DEVLOG #12）
+        if device == "cpu":
+            env["CUDA_VISIBLE_DEVICES"] = ""
+        self.proc = subprocess.Popen(
+            [sys.executable, "-m", "hamoru.separate_worker", "--serve", str(MODELS_DIR)],
+            cwd=str(PROJECT_ROOT),
+            env=env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+            **_no_window(),
+        )
+
+    def alive(self) -> bool:
+        return self.proc.poll() is None
+
+    def messages(self):
+        assert self.proc.stdout is not None
+        for line in self.proc.stdout:
+            line = line.strip()
+            if line.startswith("@@"):
+                try:
+                    yield json.loads(line[2:])
+                except json.JSONDecodeError:
+                    continue
+
+    def send(self, job: dict) -> None:
+        assert self.proc.stdin is not None
+        self.proc.stdin.write(json.dumps(job, ensure_ascii=False) + "\n")
+        self.proc.stdin.flush()
+
+    def close(self) -> None:
+        try:
+            if self.proc.stdin:
+                self.proc.stdin.close()
+            self.proc.wait(timeout=15)
+        except Exception:
+            self.proc.kill()
+
+
+def _no_window() -> dict:
+    """Windows で、アプリ画面から起動したときに黒いコンソール窓が出ないようにする。"""
+    if os.name == "nt":
+        return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
+    return {}
+
+
+_worker: WorkerProcess | None = None
+_reader = None
+
+
+def _get_worker(device: str) -> WorkerProcess:
+    global _worker, _reader
+    want = "cpu" if device == "cpu" else "auto"
+    if _worker is not None and (not _worker.alive() or _worker.device != want):
+        _worker.close()
+        _worker = None
+    if _worker is None:
+        _worker = WorkerProcess(want)
+        _reader = _worker.messages()
+        first = next(_reader, None)
+        if not first or first.get("type") != "ready":
+            _worker.close()
+            _worker = None
+            raise RuntimeError("分離プロセスを起動できませんでした（data/logs/separation.log を確認してください）")
+    return _worker
+
+
+def stop_worker() -> None:
+    global _worker
+    if _worker is not None:
+        _worker.close()
+        _worker = None
+
+
 def _loop() -> None:
     while True:
-        track_id, options = _jobs.get()
+        try:
+            track_id, options = _jobs.get(timeout=IDLE_SECONDS)
+        except queue.Empty:
+            stop_worker()  # しばらく使われていないので GPU メモリを返す
+            continue
         try:
             _run_job(track_id, options)
         except Exception as e:  # 1曲の失敗でキュー全体を止めない
@@ -99,51 +192,34 @@ def _run_job(track_id: str, options: dict) -> None:
     dur = audio_duration(src)
     if dur > MAX_DURATION_SEC:
         raise ValueError(f"曲が長すぎます（{dur/60:.1f}分）。10分以内の音源にしてください")
-    library.update_meta(track_id, status="processing", progress=3, step="モデルを準備中", duration=round(dur, 2))
+    reused = _worker is not None and _worker.alive()
+    library.update_meta(track_id, status="processing", progress=3,
+                        step="分離を準備中" if reused else "モデルを準備中（初回だけ時間がかかります）", duration=round(dur, 2))
 
-    env = os.environ.copy()
-    env["PYTHONIOENCODING"] = "utf-8"  # Windows の既定コードページによる文字化けを防ぐ（DEVLOG #12）
-    if options.get("device") == "cpu":
-        env["CUDA_VISIBLE_DEVICES"] = ""
-    payload = json.dumps(
-        {
-            "source": str(src),
-            "out_dir": str(library.track_dir(track_id)),
-            "mode": options.get("mode", "harmony"),
-            "quality": options.get("quality", "medium"),
-            "models_dir": str(MODELS_DIR),
-        }
-    )
-    proc = subprocess.Popen(
-        [sys.executable, "-m", "hamoru.separate_worker", payload],
-        cwd=str(PROJECT_ROOT),
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
-    last_error = ""
-    assert proc.stdout is not None
-    for line in proc.stdout:
-        line = line.strip()
-        if line.startswith("@@"):
-            try:
-                msg = json.loads(line[2:])
-            except json.JSONDecodeError:
-                continue
-            if msg.get("type") == "progress":
-                library.update_meta(track_id, progress=msg["progress"], step=msg["step"])
-            elif msg.get("type") == "engine":
-                library.update_meta(track_id, engine=msg["engine"])
-            elif msg.get("type") == "done":
-                library.update_meta(track_id, stems=msg["stems"], timings=msg.get("timings", {}))
-            elif msg.get("type") == "error":
-                last_error = msg["message"]
-    code = proc.wait()
-    if code != 0:
-        raise RuntimeError(last_error or f"分離プロセスが終了コード {code} で停止しました")
+    worker = _get_worker(options.get("device", "auto"))
+    worker.send({
+        "job": track_id,
+        "source": str(src),
+        "out_dir": str(library.track_dir(track_id)),
+        "mode": options.get("mode", "harmony"),
+        "quality": options.get("quality", "medium"),
+    })
+    finished = False
+    for msg in _reader:
+        kind = msg.get("type")
+        if kind == "progress":
+            library.update_meta(track_id, progress=msg["progress"], step=msg["step"])
+        elif kind == "engine":
+            library.update_meta(track_id, engine=msg["engine"])
+        elif kind == "done":
+            library.update_meta(track_id, stems=msg["stems"], timings=msg.get("timings", {}), worker_reused=reused)
+            finished = True
+            break
+        elif kind == "error":
+            raise RuntimeError(msg.get("message") or "分離に失敗しました")
+    if not finished:
+        stop_worker()
+        raise RuntimeError("分離プロセスが途中で終了しました（data/logs/separation.log を確認してください）")
 
     # 分離後の伴奏からキーと BPM を推定（ボーカルがない方が精度が高い）
     library.update_meta(track_id, progress=96, step="キーとBPMを解析中")

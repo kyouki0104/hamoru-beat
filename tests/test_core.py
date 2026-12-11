@@ -48,3 +48,48 @@ def test_requirements_is_ascii_only():
     from pathlib import Path
 
     Path(__file__).resolve().parent.parent.joinpath("requirements.txt").read_bytes().decode("ascii")
+
+
+def test_batch_files_are_ascii_only():
+    # 中国語・日本語版 Windows の cmd は .bat を GBK/CP932 で読むため（DEVLOG #10）
+    from pathlib import Path
+
+    for bat in Path(__file__).resolve().parent.parent.glob("*.bat"):
+        bat.read_bytes().decode("ascii")
+
+
+def test_model_cache_reuses_and_evicts():
+    # 2曲目以降はモデルを読み込み直さない。3トラック用に最大2つまで持つ（v1.1・DEVLOG #13）
+    from hamoru.separate_worker import ModelCache
+
+    loads = []
+
+    class FakeSep:
+        def load_model(self, model_filename):
+            loads.append(model_filename)
+
+    cache = ModelCache(FakeSep, limit=2)
+    _, new = cache.get("karaoke")
+    assert new
+    _, new = cache.get("karaoke")
+    assert not new
+    cache.get("vocals")
+    cache.get("karaoke")
+    assert loads == ["karaoke", "vocals"]
+    cache.get("other")  # いちばん古い vocals が外れる
+    assert list(cache.items) == ["karaoke", "other"]
+
+
+def test_gpu_overlap_was_lowered():
+    from hamoru.config import GPU_MODEL_PRESETS
+
+    assert GPU_MODEL_PRESETS["medium"]["overlap"] <= 2
+    assert GPU_MODEL_PRESETS["high"]["overlap"] <= 4
+
+
+def test_app_launcher_imports_without_webview():
+    import importlib
+
+    app = importlib.import_module("app")
+    assert app.URL == "http://127.0.0.1:17890/"
+    assert app.ICON.exists()
