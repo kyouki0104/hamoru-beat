@@ -14,6 +14,10 @@
 
 ![ホーム画面](docs/images/home.png)
 
+**実機デモ**：曲を入れる → GPU で分離 → 再生 → メインの声をオフにしてカラオケに（Windows・RTX 2060）
+
+![実機デモ](docs/images/demo.gif)
+
 ## なぜ作ったのか
 
 オーディオインターフェースを買って中国語ラップを歌うようになり、配信もするようになりました。そこで毎回困ったのが次のことです。
@@ -39,12 +43,12 @@
 
 <table>
   <tr>
-    <td><img src="docs/images/player.png" alt="再生・ミキサー画面"></td>
-    <td><img src="docs/images/separate.png" alt="ローカル分離画面"></td>
+    <td><img src="docs/images/real-player.jpg" alt="再生・ミキサー画面（実機）"></td>
+    <td><img src="docs/images/real-separate.jpg" alt="ローカル分離画面（実機）"></td>
   </tr>
   <tr>
-    <td align="center">再生中：3トラックのミキサーと、原文＋訳の歌詞</td>
-    <td align="center">ローカル分離：かんたんモードと、はじめての流れ</td>
+    <td align="center">再生中：ミキサーでメインの声をオン／オフ（実機・RTX 2060）</td>
+    <td align="center">ローカル分離：40秒の曲を GPU で36秒で分離（実機）</td>
   </tr>
   <tr>
     <td><img src="docs/images/live.png" alt="配信用歌詞の設定画面"></td>
