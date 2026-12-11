@@ -52,16 +52,59 @@ def _classify(files: list[str], out: Path) -> tuple[Path, Path]:
 TIMINGS: dict[str, float] = {}
 
 
-def _run_model(sep, model: str, src: Path, tmp: Path, label: str) -> tuple[Path, Path]:
-    sep.output_dir = str(tmp)
+class ModelCache:
+    """読み込んだモデルを使い回す（v1.1・DEVLOG #13）。
+
+    audio-separator の Separator は1つのモデルしか持てないので、モデルごとに Separator を1つ作って保存する。
+    2曲目以降はモデルの読み込み（RTX 2060 で約50秒）がなくなる。3トラックは2つのモデルを交互に使うので、最大2つまで持つ。
+    """
+
+    def __init__(self, factory, limit: int = 2):
+        self.factory = factory
+        self.limit = limit
+        self.items: dict[str, object] = {}
+
+    def get(self, model: str):
+        if model in self.items:
+            sep = self.items.pop(model)
+            self.items[model] = sep  # 最近使ったものを後ろへ
+            return sep, False
+        while len(self.items) >= self.limit:
+            old, _ = next(iter(self.items.items()))
+            self.items.pop(old)
+            _free_gpu()
+        sep = self.factory()
+        sep.load_model(model_filename=model)  # 初回はここでモデルをダウンロードする
+        self.items[model] = sep
+        return sep, True
+
+
+def _free_gpu() -> None:
+    try:
+        import gc
+
+        import torch
+
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:
+        pass
+
+
+def _run_model(cache: ModelCache, model: str, src: Path, tmp: Path, label: str) -> tuple[Path, Path]:
     t0 = time.perf_counter()
-    sep.load_model(model_filename=model)  # 初回はここでモデルをダウンロードする
+    sep, loaded = cache.get(model)
     t1 = time.perf_counter()
+    tmp.mkdir(parents=True, exist_ok=True)
+    sep.output_dir = str(tmp)
+    if getattr(sep, "model_instance", None) is not None:
+        sep.model_instance.output_dir = str(tmp)
     files = sep.separate(str(src))
     t2 = time.perf_counter()
     TIMINGS[f"{label}_load"] = round(t1 - t0, 1)
     TIMINGS[f"{label}_separate"] = round(t2 - t1, 1)
-    logging.info("%s: model=%s load=%.1fs separate=%.1fs", label, model, t1 - t0, t2 - t1)
+    logging.info("%s: model=%s %s=%.1fs separate=%.1fs", label, model, "load" if loaded else "reuse", t1 - t0, t2 - t1)
     return _classify(files, tmp)
 
 
@@ -111,69 +154,129 @@ def _subtract(a: Path, b: Path, dest: Path) -> None:
     sf.write(str(dest), diff, sr, subtype="PCM_16")
 
 
-def main(payload: dict) -> None:
-    log_path = _setup_logging()
-    from audio_separator.separator import Separator
+class Engine:
+    """計算装置とモデルを1度だけ準備し、複数の曲で使い回す。"""
 
-    src = Path(payload["source"])
-    out = Path(payload["out_dir"])
-    mode = payload["mode"]
-    quality = payload["quality"]
-    Path(payload["models_dir"]).mkdir(parents=True, exist_ok=True)
+    def __init__(self, models_dir: str):
+        from audio_separator.separator import Separator
 
-    t_start = time.perf_counter()
-    # 1回目は装置を調べるだけ。GPU の有無で使うモデルとパラメータを決めてから作り直す
-    probe = Separator(log_level=logging.INFO, model_file_dir=payload["models_dir"], output_format="WAV")
-    engine = _detect_engine(probe)
-    if engine["gpu"]:
-        preset = GPU_MODEL_PRESETS.get(quality, GPU_MODEL_PRESETS["medium"])
-        sep = Separator(
-            log_level=logging.INFO, model_file_dir=payload["models_dir"], output_format="WAV",
-            mdxc_params={"segment_size": 256, "override_model_segment_size": False, "batch_size": 1, "overlap": preset["overlap"], "pitch_shift": 0},
-        )
-        engine["models"] = "RoFormer（PyTorch）"
-    else:
-        preset = MODEL_PRESETS.get(quality, MODEL_PRESETS["medium"])
-        sep = probe
-        engine["models"] = "MDX-Net（ONNX）"
-    logging.info("engine=%s preset=%s mode=%s", engine, preset, mode)
-    emit(type="engine", engine=engine)
-    on = engine["label"]
-
-    with tempfile.TemporaryDirectory(dir=out) as t:
-        tmp = Path(t)
-        if mode == "inst":
-            emit(type="progress", progress=10, step=f"ボーカルを分離中 ・ {on}")
-            v, o = _run_model(sep, preset["vocals"], src, tmp / "a", "vocals")
-            shutil.move(v, out / "lead.wav")
-            shutil.move(o, out / "inst.wav")
-            stems = ["lead", "inst"]
-        elif mode == "harmony":
-            emit(type="progress", progress=10, step=f"メインボーカルを分離中（ハモリは伴奏に残します） ・ {on}")
-            v, o = _run_model(sep, preset["karaoke"], src, tmp / "a", "karaoke")
-            shutil.move(v, out / "lead.wav")
-            shutil.move(o, out / "inst.wav")
-            stems = ["lead", "inst"]
-        elif mode == "three":
-            emit(type="progress", progress=8, step=f"メインボーカルを分離中（1/2） ・ {on}")
-            lead, inst_with_backing = _run_model(sep, preset["karaoke"], src, tmp / "a", "karaoke")
-            emit(type="progress", progress=50, step=f"伴奏とハモリを切り分け中（2/2） ・ {on}")
-            _, inst = _run_model(sep, preset["vocals"], src, tmp / "b", "vocals")
-            emit(type="progress", progress=88, step="ハモリトラックを書き出し中")
-            _subtract(inst_with_backing, inst, out / "backing.wav")
-            shutil.move(lead, out / "lead.wav")
-            shutil.move(inst, out / "inst.wav")
-            stems = ["lead", "backing", "inst"]
+        Path(models_dir).mkdir(parents=True, exist_ok=True)
+        self.models_dir = models_dir
+        probe = Separator(log_level=logging.INFO, model_file_dir=models_dir, output_format="WAV")
+        self.info = _detect_engine(probe)
+        self.gpu = bool(self.info["gpu"])
+        self.caches: dict[str, ModelCache] = {}
+        if self.gpu:
+            self.info["models"] = "RoFormer（PyTorch・半精度）"
         else:
-            raise ValueError(f"unknown mode: {mode}")
-    TIMINGS["separation_total"] = round(time.perf_counter() - t_start, 1)
-    logging.info("timings=%s", TIMINGS)
-    emit(type="done", stems=stems, timings=TIMINGS, log=str(log_path))
+            self.info["models"] = "MDX-Net（ONNX）"
+        logging.info("engine=%s", self.info)
+
+    def preset(self, quality: str) -> dict:
+        table = GPU_MODEL_PRESETS if self.gpu else MODEL_PRESETS
+        return table.get(quality, table["medium"])
+
+    def cache(self, quality: str) -> ModelCache:
+        """品質ごとに overlap が違うので、Separator も品質ごとに分ける。"""
+        if quality not in self.caches:
+            from audio_separator.separator import Separator
+
+            preset = self.preset(quality)
+            if self.gpu:
+                params = {"segment_size": 256, "override_model_segment_size": False, "batch_size": 1,
+                          "overlap": preset["overlap"], "pitch_shift": 0}
+                # use_autocast: RTX の Tensor コアで半精度計算する。音質への影響は聞き分けられない程度で、2倍近く速い
+                factory = lambda: Separator(log_level=logging.INFO, model_file_dir=self.models_dir, output_format="WAV",
+                                            use_autocast=True, mdxc_params=params)
+            else:
+                factory = lambda: Separator(log_level=logging.INFO, model_file_dir=self.models_dir, output_format="WAV")
+            # 別の品質のモデルが GPU に残らないよう、ほかの品質のキャッシュは捨てる
+            self.caches.clear()
+            _free_gpu()
+            self.caches[quality] = ModelCache(factory)
+        return self.caches[quality]
+
+    def run(self, payload: dict) -> dict:
+        TIMINGS.clear()
+        src = Path(payload["source"])
+        out = Path(payload["out_dir"])
+        mode = payload["mode"]
+        quality = payload["quality"]
+        preset = self.preset(quality)
+        cache = self.cache(quality)
+        logging.info("job mode=%s quality=%s preset=%s src=%s", mode, quality, preset, src.name)
+        emit(type="engine", engine=self.info)
+        on = self.info["label"]
+        t_start = time.perf_counter()
+        with tempfile.TemporaryDirectory(dir=out) as t:
+            tmp = Path(t)
+            if mode == "inst":
+                emit(type="progress", progress=10, step=f"ボーカルを分離中 ・ {on}")
+                v, o = _run_model(cache, preset["vocals"], src, tmp / "a", "vocals")
+                shutil.move(v, out / "lead.wav")
+                shutil.move(o, out / "inst.wav")
+                stems = ["lead", "inst"]
+            elif mode == "harmony":
+                emit(type="progress", progress=10, step=f"メインボーカルを分離中（ハモリは伴奏に残します） ・ {on}")
+                v, o = _run_model(cache, preset["karaoke"], src, tmp / "a", "karaoke")
+                shutil.move(v, out / "lead.wav")
+                shutil.move(o, out / "inst.wav")
+                stems = ["lead", "inst"]
+            elif mode == "three":
+                emit(type="progress", progress=8, step=f"メインボーカルを分離中（1/2） ・ {on}")
+                lead, inst_with_backing = _run_model(cache, preset["karaoke"], src, tmp / "a", "karaoke")
+                emit(type="progress", progress=50, step=f"伴奏とハモリを切り分け中（2/2） ・ {on}")
+                _, inst = _run_model(cache, preset["vocals"], src, tmp / "b", "vocals")
+                emit(type="progress", progress=88, step="ハモリトラックを書き出し中")
+                _subtract(inst_with_backing, inst, out / "backing.wav")
+                shutil.move(lead, out / "lead.wav")
+                shutil.move(inst, out / "inst.wav")
+                stems = ["lead", "backing", "inst"]
+            else:
+                raise ValueError(f"unknown mode: {mode}")
+        TIMINGS["separation_total"] = round(time.perf_counter() - t_start, 1)
+        logging.info("timings=%s", TIMINGS)
+        return {"stems": stems, "timings": dict(TIMINGS)}
+
+
+def main(payload: dict) -> None:
+    """1曲だけ処理して終わる（v1.0 と同じ呼び出し方。テストや手動実行用）。"""
+    log_path = _setup_logging()
+    result = Engine(payload["models_dir"]).run(payload)
+    emit(type="done", log=str(log_path), **result)
+
+
+def serve(models_dir: str) -> None:
+    """常駐モード（v1.1）。標準入力から1行1曲の JSON を受け取り、モデルを使い回して処理し続ける。
+
+    標準入力が閉じられたら終了する（サーバー側がしばらく使われないと閉じて GPU メモリを返す）。
+    """
+    log_path = _setup_logging()
+    engine = None
+    emit(type="ready")
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        job = None
+        try:
+            job = json.loads(line)
+            if engine is None:
+                engine = Engine(models_dir)
+            result = engine.run(job)
+            emit(type="done", job=job.get("job"), log=str(log_path), **result)
+        except Exception as e:
+            logging.exception("job failed")
+            emit(type="error", job=(job or {}).get("job"), message=f"{type(e).__name__}: {e}")
+            _free_gpu()
 
 
 if __name__ == "__main__":
-    try:
-        main(json.loads(sys.argv[1]))
-    except Exception as e:
-        emit(type="error", message=f"{type(e).__name__}: {e}")
-        sys.exit(1)
+    if len(sys.argv) >= 2 and sys.argv[1] == "--serve":
+        serve(sys.argv[2])
+    else:
+        try:
+            main(json.loads(sys.argv[1]))
+        except Exception as e:
+            emit(type="error", message=f"{type(e).__name__}: {e}")
+            sys.exit(1)

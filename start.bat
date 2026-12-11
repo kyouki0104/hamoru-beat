@@ -1,9 +1,8 @@
 @echo off
-chcp 65001 > nul
+rem Start Hamoru Beat in its own app window (v1.1). Browser version: start-browser.bat
 cd /d %~dp0
-if exist .venv\Scripts\python.exe (
-  .venv\Scripts\python.exe run.py
+if exist .venv\Scripts\pythonw.exe (
+  start "" .venv\Scripts\pythonw.exe app.py
 ) else (
-  python run.py
+  start "" pythonw app.py
 )
-pause

@@ -48,6 +48,8 @@ MODEL_PRESETS: dict[str, dict[str, str]] = {
     },
 }
 
+# overlap は「窓を何回重ねて計算するか」。大きいほどつなぎ目がなめらかだが、時間はほぼ比例して増える。
+# v1.0.1 の 4 / 8 では GPU でも CPU と同じくらい遅かったため、v1.1 で 2 / 4 に下げた（DEVLOG #13）。
 GPU_MODEL_PRESETS: dict[str, dict] = {
     "low": {
         "vocals": "model_bs_roformer_ep_317_sdr_12.9755.ckpt",
@@ -57,12 +59,12 @@ GPU_MODEL_PRESETS: dict[str, dict] = {
     "medium": {
         "vocals": "model_bs_roformer_ep_317_sdr_12.9755.ckpt",
         "karaoke": "mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt",
-        "overlap": 4,
+        "overlap": 2,
     },
     "high": {
         "vocals": "model_bs_roformer_ep_317_sdr_12.9755.ckpt",
         "karaoke": "mel_band_roformer_karaoke_becruily.ckpt",
-        "overlap": 8,
+        "overlap": 4,
     },
 }
 

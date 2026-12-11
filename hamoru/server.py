@@ -26,6 +26,11 @@ ensure_dirs()
 app.mount("/assets", StaticFiles(directory=WEB_DIR / "assets"), name="assets")
 
 
+@app.on_event("shutdown")
+def _shutdown() -> None:
+    separation.stop_worker()  # 常駐している分離ワーカーを止めて GPU メモリを返す（v1.1）
+
+
 # ---------- ページ ----------
 @app.get("/")
 def index() -> FileResponse:
