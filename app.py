@@ -11,6 +11,7 @@ pywebview が使えない環境では、自動でブラウザ版に切り替え�
 from __future__ import annotations
 
 import ctypes
+import json
 import logging
 import os
 import socket
@@ -156,6 +157,90 @@ def another_instance_running() -> bool:
     return ctypes.get_last_error() == ERROR_ALREADY_EXISTS
 
 
+class WindowApi:
+    """画面の上部バーにある「最小化・最大化・閉じる」とサイズ変更を、JavaScript から呼べるようにする（v1.2）。
+
+    v1.2 から枠なしウィンドウ（Windows 標準のタイトルバーなし）にしたため、これらを自分で用意する（DEVLOG #21）。
+    属性名の先頭を _ にして、ウィンドウ本体は JavaScript 側に公開しない。
+    """
+
+    def __init__(self):
+        self._window = None
+        self._maximized = False
+
+    def attach(self, window) -> None:
+        self._window = window
+        window.events.maximized += lambda *a: setattr(self, "_maximized", True)
+        window.events.restored += lambda *a: setattr(self, "_maximized", False)
+
+    def minimize(self):
+        self._window.minimize()
+
+    def toggle_maximize(self):
+        if self._maximized:
+            self._window.restore()
+        else:
+            self._window.maximize()
+        self._maximized = not self._maximized
+        return self._maximized
+
+    def is_maximized(self):
+        return self._maximized
+
+    def close(self):
+        self._window.destroy()
+
+    def get_size(self):
+        return [self._window.width, self._window.height]
+
+    def resize(self, width, height):
+        self._window.resize(int(width), int(height))
+
+
+def initial_size() -> tuple[int, int]:
+    """起動したときのウィンドウの大きさ（v1.2・DEVLOG #31 #33 #34）。
+
+    設定の「起動時のウィンドウの大きさ」で決める。
+      - 自動：画面（タスクバーを除く）の横 8 割（最大 1460）、縦 96%（最大 1080）
+      - 指定：設定した幅と高さ
+    使っている途中に変えた大きさは覚えない（毎回この大きさで開く）。
+    """
+    try:
+        from hamoru.config import load_settings
+
+        win = load_settings().get("window") or {}
+        if win.get("mode") == "fixed":
+            return max(1100, int(win.get("width", 1440))), max(700, int(win.get("height", 900)))
+    except Exception:
+        logging.exception("window settings")
+    sw, sh = 1440, 900
+    if os.name == "nt":
+        try:
+            class RECT(ctypes.Structure):
+                _fields_ = [("l", ctypes.c_long), ("t", ctypes.c_long), ("r", ctypes.c_long), ("b", ctypes.c_long)]
+            rc = RECT()
+            ctypes.windll.user32.SystemParametersInfoW(0x30, 0, ctypes.byref(rc), 0)  # SPI_GETWORKAREA（実際のピクセル）
+            scale = ctypes.windll.user32.GetDpiForSystem() / 96 if hasattr(ctypes.windll.user32, "GetDpiForSystem") else 1
+            sw, sh = (rc.r - rc.l) / scale, (rc.b - rc.t) / scale
+        except Exception:
+            pass
+    return int(max(1100, min(1460, sw * 0.8))), int(max(700, min(1080, sh * 0.96)))
+
+
+def _round_corners() -> None:
+    """枠なしウィンドウの角を Windows 11 らしく丸くする（Windows 10 では何もしない）。"""
+    if os.name != "nt":
+        return
+    user32 = ctypes.windll.user32
+    hwnd = user32.FindWindowW(None, TITLE)
+    if hwnd:
+        try:
+            pref = ctypes.c_int(2)  # DWMWCP_ROUND
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(pref), ctypes.sizeof(pref))
+        except Exception:
+            pass
+
+
 def open_in_browser(reason: str) -> None:
     logging.warning("ブラウザ版で起動します: %s", reason)
     if server_running():
@@ -185,8 +270,11 @@ def main() -> None:
                 logging.info("すでに開いているウィンドウを前面に出しました")
                 return
             time.sleep(0.2)
-        logging.info("もう1つの Hamoru Beat が起動中のため、何もせずに終了します")
-        return
+        if server_running():
+            logging.info("もう1つの Hamoru Beat が起動中のため、何もせずに終了します")
+            return
+        # ウィンドウもサーバーもない＝前のプロセスが終わりきらずに残っている。気にせず新しく起動する（DEVLOG #30）
+        logging.warning("前の Hamoru Beat が残っていましたが、ウィンドウがないため新しく起動します")
     if server_running():
         logging.info("サーバーはすでに起動しています（ブラウザ版など）。ウィンドウだけ開きます")
     elif port_in_use():
@@ -196,10 +284,16 @@ def main() -> None:
         server.start()
 
     webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True  # GitHub や /live は普段のブラウザで開く
-    webview.create_window(TITLE, URL, width=1360, height=860, min_size=(1100, 700), background_color="#0e131e",
+    # 上部バーのボタンや検索欄を押したときにウィンドウが動かないよう、バーそのもの（何もないところ）だけでドラッグする
+    webview.settings["DRAG_REGION_DIRECT_TARGET_ONLY"] = True
+    api = WindowApi()
+    width, height = initial_size()
+    window = webview.create_window(TITLE, URL, width=width, height=height, min_size=(1100, 700), background_color="#101217",
+                                   frameless=True, easy_drag=False, shadow=True, js_api=api,
                           text_select=True)
     try:
-        webview.start(_set_window_icon, private_mode=False, storage_path=str(ROOT / "data" / "webview"))
+        api.attach(window)
+        webview.start(lambda: (_set_window_icon(), _round_corners()), private_mode=False, storage_path=str(ROOT / "data" / "webview"))
     except Exception as e:  # WebView2 ランタイムがないなど
         logging.exception("webview")
         if server:
@@ -209,6 +303,9 @@ def main() -> None:
     if server:
         server.stop()
     logging.info("終了しました")
+    # 裏で動くスレッド（WebView2・サーバー）が残ってプロセスが終わらないことがあったので、確実に終わらせる（DEVLOG #30）
+    logging.shutdown()
+    os._exit(0)
 
 
 if __name__ == "__main__":

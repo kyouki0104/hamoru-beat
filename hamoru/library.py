@@ -41,10 +41,17 @@ def new_track(source: Path, title: str, artist: str = "") -> dict[str, Any]:
     d = LIBRARY_DIR / track_id
     d.mkdir(parents=True)
     shutil.copy2(source, d / f"source{source.suffix.lower()}")
+    # v1.2：埋め込みのジャケットと、ファイル名からは分からないアーティスト名を読む
+    from .cover import read_tags
+
+    tags = read_tags(source)
+    if tags["cover"]:
+        (d / f"cover{tags['cover_ext']}").write_bytes(tags["cover"])
     meta = {
         "id": track_id,
         "title": title,
-        "artist": artist,
+        "artist": artist or tags["artist"] or "",
+        "has_cover": bool(tags["cover"]),
         "created_at": time.time(),
         "status": "queued",
         "stems": [],
@@ -91,6 +98,12 @@ def delete_track(track_id: str) -> None:
 
 def source_path(track_id: str) -> Path | None:
     for p in track_dir(track_id).glob("source.*"):
+        return p
+    return None
+
+
+def cover_path(track_id: str) -> Path | None:
+    for p in track_dir(track_id).glob("cover.*"):
         return p
     return None
 

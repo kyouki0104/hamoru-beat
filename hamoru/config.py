@@ -73,6 +73,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "device": "auto",  # auto / cuda / cpu
     "quality": "medium",
     "mode": "harmony",  # harmony（ハモリ残し）/ inst（完全インスト）/ three（3トラック）
+    "theme": {"mode": "dark", "accent": "ice"},
+    "window": {"mode": "auto", "width": 1440, "height": 900},  # v1.2: 起動時のウィンドウの大きさ（auto / fixed）  # v1.2: dark / light × ice・honey・sakura・mint・coral・lavender
     "translation_model": "claude-haiku-5-5",
     "live": {
         "style": "neon",

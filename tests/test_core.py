@@ -93,3 +93,38 @@ def test_app_launcher_imports_without_webview():
     app = importlib.import_module("app")
     assert app.URL == "http://127.0.0.1:17890/"
     assert app.ICON.exists()
+
+
+def test_read_tags_embedded_cover(tmp_path):
+    # 埋め込みジャケットとアーティスト名を読む。ジャケットのない音源・壊れたファイルでも落ちない（v1.2）
+    import numpy as np
+    import soundfile as sf
+    from mutagen.flac import FLAC, Picture
+
+    from hamoru.cover import read_tags
+
+    wav = tmp_path / "a.flac"
+    sf.write(wav, np.zeros(4410, dtype="float32"), 44100)
+    assert read_tags(wav)["cover"] is None
+    f = FLAC(str(wav))
+    pic = Picture(); pic.type = 3; pic.mime = "image/png"; pic.data = b"\x89PNG fake"
+    f.add_picture(pic); f["artist"] = "遊星"; f.save()
+    tags = read_tags(wav)
+    assert tags["cover"] == b"\x89PNG fake" and tags["cover_ext"] == ".png" and tags["artist"] == "遊星"
+    bad = tmp_path / "bad.mp3"; bad.write_bytes(b"not audio")
+    assert read_tags(bad)["cover"] is None
+
+
+
+def test_initial_window_size_from_settings(monkeypatch):
+    # 設定で「指定する」にしたら、その大きさで開く。小さすぎる値は最小値に直す（v1.2・DEVLOG #34）
+    import app
+    import hamoru.config as config
+
+    monkeypatch.setattr(config, "load_settings", lambda: {"window": {"mode": "fixed", "width": 1500, "height": 950}})
+    assert app.initial_size() == (1500, 950)
+    monkeypatch.setattr(config, "load_settings", lambda: {"window": {"mode": "fixed", "width": 300, "height": 200}})
+    assert app.initial_size() == (1100, 700)
+    monkeypatch.setattr(config, "load_settings", lambda: {"window": {"mode": "auto"}})
+    w, h = app.initial_size()
+    assert 1100 <= w <= 1460 and 700 <= h <= 1080

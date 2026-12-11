@@ -46,13 +46,81 @@ function toast(msg, isErr = false) {
   clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove("show"), 3200);
 }
 // 曲名から決まるカバー色（アートワークがなくても見分けられる）
+// ジャケット（v1.2）：埋め込み画像があればそれ。なければ、曲名から作った「波形」の絵（作者が選んだ案 3）
+function coverHash(s = "") { let h = 2166136261; for (const c of s) { h ^= c.codePointAt(0); h = Math.imul(h, 16777619) >>> 0; } return h; }
 function coverStyle(title = "") {
-  let h = 0;
-  for (const c of title) h = (h * 31 + c.codePointAt(0)) >>> 0;
-  const a = 205 + (h % 40), b = (h >> 8) % 360;
-  return `background: radial-gradient(circle at 72% 24%, hsla(${b},70%,74%,.5), transparent 52%), radial-gradient(circle at 20% 90%, hsla(${(b + 140) % 360},60%,60%,.25), transparent 50%), linear-gradient(145deg, hsl(${a},42%,32%), hsl(${a + 18},40%,15%));`;
+  const a = coverHash(title) % 360;
+  return `background: linear-gradient(180deg, hsl(${a},28%,15%), #0d0d12);`;
+}
+function coverWave(title = "") {
+  const h = coverHash(title), a = h % 360, b = (a + 40 + (h >> 9) % 80) % 360;
+  let r = h, bars = "";
+  for (let i = 0; i < 28; i++) {
+    r = Math.imul(r ^ (r >>> 13), 1103515245) >>> 0;
+    const v = (0.25 + ((r % 1000) / 1000) * 0.75) * Math.sin(Math.PI * (i + 1) / 29), H = v * 100;
+    bars += `<rect x="${(i * 7.1 + 2).toFixed(1)}" y="${(50 - H / 2).toFixed(1)}" width="4.2" height="${H.toFixed(1)}" rx="2.1"/>`;
+  }
+  return `<svg class="cv-wave" viewBox="0 0 200 100" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="cw${h}" x1="0" x2="1"><stop offset="0" stop-color="hsl(${a},80%,68%)"/><stop offset="1" stop-color="hsl(${b},80%,62%)"/></linearGradient></defs><g fill="url(#cw${h})">${bars}</g></svg>`;
+}
+// text: true のときは曲名も入れる（大きいジャケット用）
+function coverArt(t, text = false) {
+  if (t?.has_cover) return `<img class="cover-img" src="/api/tracks/${t.id}/cover" alt="" loading="lazy">`;
+  return coverWave(t?.title) + (text ? `<span class="cv-t">${esc(t?.title || "")}</span><span class="cv-m">HAMORU BEAT</span>` : "");
 }
 const initial = t => esc([...(t || "♪")][0]);
+
+// ---------- テーマ（v1.2・DEVLOG #18 #23） ----------
+const ACCENTS = [
+  ["ice", "アイスブルー", "#8fd3ff"], ["honey", "はちみつ", "#f2c66d"], ["sakura", "さくら", "#ff9ec4"],
+  ["mint", "ミント", "#7fe0b8"], ["coral", "コーラル", "#ff9a85"], ["lavender", "ラベンダー", "#b9a4ff"],
+];
+function applyTheme(theme = {}) {
+  const mode = theme.mode === "light" ? "light" : "dark";
+  const accent = ACCENTS.some(a => a[0] === theme.accent) ? theme.accent : "ice";
+  document.documentElement.dataset.theme = mode;
+  document.documentElement.dataset.accent = accent;
+  try { localStorage.setItem("hamoru.theme", JSON.stringify({ mode, accent })); } catch {}
+}
+// ---------- アプリ画面のタイトルバー（v1.2・DEVLOG #21） ----------
+// pywebview の中で開いたときだけ、最小化・最大化・閉じる と、上部バーでの移動・端でのサイズ変更を使う。ブラウザ版では何もしない。
+function setupAppWindow() {
+  const api = window.pywebview?.api;
+  if (!api || document.documentElement.classList.contains("in-app")) return;
+  const root = document.documentElement;
+  root.classList.add("in-app");
+  const setMax = m => { root.classList.toggle("maximized", !!m); $("#winMax")?.setAttribute("aria-label", m ? "元のサイズに戻す" : "最大化"); };
+  const toggleMax = async () => setMax(await api.toggle_maximize());
+  $("#winMin").onclick = () => api.minimize();
+  $("#winMax").onclick = toggleMax;
+  $("#winClose").onclick = () => api.close();
+  // 上部バーの何もないところをダブルクリックで最大化／元に戻す
+  $(".top").addEventListener("dblclick", e => { if (e.target === e.currentTarget) toggleMax(); });
+  api.is_maximized().then(setMax);
+  // 枠がないので、右端・下端・右下の角をドラッグしてサイズを変える
+  $$(".rz").forEach(h => h.addEventListener("pointerdown", async e => {
+    e.preventDefault();
+    const dir = h.dataset.rz, x0 = e.screenX, y0 = e.screenY;
+    const [w0, h0] = await api.get_size();
+    let next = null, busy = false;
+    const flush = async () => { if (!next || busy) return; busy = true; const [w, hh] = next; next = null; await api.resize(w, hh); busy = false; flush(); };
+    const move = ev => {
+      const w = dir.includes("e") ? Math.max(1100, w0 + ev.screenX - x0) : w0;
+      const hh = dir.includes("s") ? Math.max(700, h0 + ev.screenY - y0) : h0;
+      next = [Math.round(w), Math.round(hh)]; flush();
+    };
+    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  }));
+}
+window.addEventListener("pywebviewready", setupAppWindow);
+
+// スライダーの「進んだ分」を色で見せる（v1.2）
+function syncRange(el) { if (!el) return; const min = Number(el.min) || 0, max = Number(el.max) || 100; el.style.setProperty("--fill", `${((el.value - min) / (max - min)) * 100}%`); }
+document.addEventListener("input", e => { if (e.target.matches?.('input[type="range"]')) syncRange(e.target); });
+new MutationObserver(() => $$('input[type="range"]').forEach(syncRange)).observe(document.body || document.documentElement, { childList: true, subtree: true });
+
+const cssVar = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
 // ---------- 状態 ----------
 const state = { settings: null, system: null, tracks: [], track: null, lyrics: null, sepView: "simple", query: "", liveClients: 0 };
@@ -135,13 +203,14 @@ const engine = new Engine();
 function onEngineChange() {
   $("#btnPlay").innerHTML = icon(engine.playing ? "pause" : "play");
   $("#btnPlay").setAttribute("aria-label", engine.playing ? "一時停止" : "再生");
+  $("#btnPlay").classList.toggle("is-playing", engine.playing);
 }
 function updateNowPlaying() {
   const t = state.track;
   $("#npTitle").textContent = t ? t.title : "曲が選ばれていません";
   $("#npSub").textContent = t ? [t.artist, t.key ? `KEY ${t.key.label}` : "", t.key?.bpm ? `BPM ${Math.round(t.key.bpm)}` : ""].filter(Boolean).join(" ・ ") : "ライブラリから曲を選んでください";
   $("#npCover").style.cssText = t ? coverStyle(t.title) : "";
-  $("#npCover").innerHTML = t ? initial(t.title) : "";
+  $("#npCover").innerHTML = t ? coverArt(t) : "";
   $("[data-quick=backing]").hidden = !t?.stems?.includes("backing");
   syncQuick();
 }
@@ -163,17 +232,20 @@ function tick() {
   const t = engine.time;
   if (engine.duration) {
     $("#tCur").textContent = mmss(t); $("#tDur").textContent = mmss(engine.duration);
-    if (document.activeElement !== $("#seek")) $("#seek").value = (t / engine.duration) * 1000;
+    if (document.activeElement !== $("#seek")) { $("#seek").value = (t / engine.duration) * 1000; syncRange($("#seek")); }
   }
   for (const s of Object.keys(STEMS)) { const m = $(`#lvl-${s}`); if (m) m.style.width = `${engine.level(s) * 100}%`; }
   drawPitch(t);
   const idx = currentLine(t);
   if (idx !== lastLine) { lastLine = idx; highlightLine(idx); }
+  fillLine(t, idx);
   const now = performance.now();
   if (now - lastSent > 120) { lastSent = now; live.send({ type: "state", t, playing: engine.playing, line: idx, offset: userOffset() }); }
   requestAnimationFrame(tick);
 }
 
+// 音程ガイドは v1.2 では、たたんだ状態が初期設定（v1.5 で旋律の表示と採点をつけて作り直す・DEVLOG #29）
+function pitchOpen() { try { return localStorage.getItem("hamoru.pitchOpen") === "1"; } catch { return false; } }
 // 音程ガイド帯（v1.0 はメインボーカルの音量の流れを表示。音程の採点は v1.x で追加予定）
 const pitchHist = [];
 function drawPitch(t) {
@@ -182,13 +254,14 @@ function drawPitch(t) {
   if (c.width !== w * 2) { c.width = w * 2; c.height = h * 2; }
   const g = c.getContext("2d"); g.setTransform(2, 0, 0, 2, 0, 0); g.clearRect(0, 0, w, h);
   if (engine.playing) { pitchHist.push(engine.level("lead")); if (pitchHist.length > 240) pitchHist.shift(); }
-  g.strokeStyle = "rgba(170,196,230,.10)"; g.lineWidth = 1;
+  const accent = cssVar("--accent") || "#8fd3ff";
+  g.strokeStyle = cssVar("--line") || "rgba(170,196,230,.10)"; g.lineWidth = 1;
   for (let y = 0.25; y < 1; y += 0.25) { g.beginPath(); g.moveTo(0, h * y); g.lineTo(w, h * y); g.stroke(); }
   g.beginPath();
   pitchHist.forEach((v, i) => { const x = (i / 240) * w * 0.5, y = h - 4 - v * (h - 8); i ? g.lineTo(x, y) : g.moveTo(x, y); });
-  const grad = g.createLinearGradient(0, 0, w * 0.5, 0); grad.addColorStop(0, "rgba(143,211,255,0)"); grad.addColorStop(1, "#8fd3ff");
+  const grad = g.createLinearGradient(0, 0, w * 0.5, 0); grad.addColorStop(0, "transparent"); grad.addColorStop(1, accent);
   g.strokeStyle = grad; g.lineWidth = 2; g.stroke();
-  g.fillStyle = "#8fd3ff"; g.fillRect(w * 0.5 - 1, 2, 2, h - 4);
+  g.fillStyle = accent; g.fillRect(w * 0.5 - 1, 2, 2, h - 4);
 }
 
 // ---------- 歌詞 ----------
@@ -200,9 +273,18 @@ function currentLine(t) {
   for (let i = 0; i < L.length; i++) { if (L[i].time <= tt) idx = i; else break; }
   return idx;
 }
+// 今の行の中で、歌っている部分まで色を進める（v1.2。行の長さから単純に比例で計算する）
+function fillLine(t, idx) {
+  const L = state.lyrics?.lines; if (!L || idx < 0) return;
+  const el = $(`#lyrics .ly[data-i="${idx}"] .o span`); if (!el) return;
+  const tt = t + (state.lyrics?.offset || 0) + userOffset();
+  const start = L[idx].time, end = L[idx + 1]?.time ?? start + 5;
+  const p = Math.max(0, Math.min(1, (tt - start) / Math.max(0.3, (end - start) * 0.92)));
+  el.style.setProperty("--p", `${(p * 100).toFixed(1)}%`);
+}
 function highlightLine(idx) {
   const box = $("#lyrics"); if (!box) return;
-  $$(".ly", box).forEach((el, i) => el.classList.toggle("cur", i === idx));
+  $$(".ly", box).forEach((el, i) => { el.classList.toggle("cur", i === idx); el.classList.toggle("near", Math.abs(i - idx) === 1); });
   const cur = $(`.ly[data-i="${idx}"]`, box);
   if (cur) box.scrollTo({ top: cur.offsetTop - box.clientHeight / 2 + cur.clientHeight / 2, behavior: "smooth" });
 }
@@ -231,8 +313,10 @@ async function openTrack(id) {
   location.hash = `#/player/${id}`;
 }
 function trackCard(t) {
-  return `<button class="card" data-open="${t.id}" aria-label="${esc(t.title)} を開く">
-    <div class="cover" style="${coverStyle(t.title)}">${initial(t.title)}
+  const playing = state.track?.id === t.id;
+  return `<button class="card${playing ? " playing" : ""}" data-open="${t.id}" aria-label="${esc(t.title)} を開く">
+    <div class="cover"><div class="art" style="${coverStyle(t.title)}">${coverArt(t, true)}</div>
+      <span class="hover-play" aria-hidden="true">${icon("play")}</span>
       ${t.duration ? `<span class="dur">${mmss(t.duration)}</span>` : ""}${t.key ? `<span class="key">${esc(t.key.label)}</span>` : ""}</div>
     <div class="card-title">${esc(t.title)}</div>
     <div class="card-sub">${esc(t.artist || "アーティスト未設定")} ・ ${MODE_LABEL[t.options?.mode] || ""}</div></button>`;
@@ -400,11 +484,11 @@ async function viewPlayer(id) {
   const t = await api(`/api/tracks/${id}`);
   const isNew = state.track?.id !== t.id;
   state.track = t;
-  const k = t.key, fs = t.lyric_fs || 24, color = t.lyric_color || "#8fd3ff";
+  const k = t.key, fs = t.lyric_fs || 24, color = t.lyric_color && t.lyric_color !== "#8fd3ff" ? t.lyric_color : "";  // 空 = テーマのアクセント色
   $("#view").innerHTML = `
     <div class="player">
       <div class="pl-left">
-        <div class="cover pl-cover" style="${coverStyle(t.title)}">${initial(t.title)}</div>
+        <div class="cover pl-cover" style="${coverStyle(t.title)}">${coverArt(t, true)}</div>
         <h1 class="pl-title">${esc(t.title)}</h1>
         <div class="pl-sub"><b>${esc(t.artist || "アーティスト未設定")}</b> ・ ${MODE_LABEL[t.options?.mode] || ""}</div>
         <div class="pl-badges">
@@ -428,7 +512,7 @@ async function viewPlayer(id) {
         <div class="ly-tools">
           <div class="row1">
             <div class="fs"><button id="fsDown" aria-label="文字を小さく">${icon("minus")}</button><span id="fsVal">${fs}px</span><button id="fsUp" aria-label="文字を大きく">${icon("plus")}</button></div>
-            ${["#8fd3ff", "#e4eaf3", "#e5a56f", "#c9a6ff", "#86dbb4", "#ff9fc4"].map(c => `<button class="swatch" style="background:${c}" data-color="${c}" aria-label="文字色" aria-pressed="${color === c}"></button>`).join("")}
+            ${["", "#e4eaf3", "#e5a56f", "#c9a6ff", "#86dbb4", "#ff9fc4"].map(c => `<button class="swatch" style="background:${c || "var(--accent)"}" data-color="${c}" aria-label="${c ? "文字色" : "文字色：テーマの色"}" aria-pressed="${color === c}"></button>`).join("")}
           </div>
           <div class="row2">
             <button class="btn sm" id="btnFull">${icon("expand")}全画面</button>
@@ -438,15 +522,14 @@ async function viewPlayer(id) {
         </div>
         <div class="ly-side">
           <button class="icon-btn" data-off="-0.5" title="歌詞を0.5秒早く">−0.5</button>
-          <span class="off" id="offVal">${fmtOff(userOffset())}</span>
+          <button class="off" id="offVal" title="歌詞のずれを 0 に戻す" ${userOffset() ? "" : "disabled"}>${fmtOff(userOffset())}</button>
           <button class="icon-btn" data-off="0.5" title="歌詞を0.5秒遅く">+0.5</button>
         </div>
-        <div class="ly-scroll" id="lyrics" style="--lyfs:${fs}px;--lycolor:${color}"></div>
+        <div class="ly-scroll" id="lyrics" style="--lyfs:${fs}px;${color ? `--lycolor:${color}` : ""}"></div>
       </section>
-      <div class="pitch">
-        <div class="lab">${icon("harm")}音程ガイド</div>
-        <canvas id="pitchCanvas" aria-hidden="true"></canvas>
-        <div class="score"><span class="tag amber">採点は v1.x で追加</span></div>
+      <div class="pitch${pitchOpen() ? " open" : ""}">
+        <button class="pitch-toggle" id="pitchToggle" aria-expanded="${pitchOpen()}">${icon("harm")}<span>音程ガイド</span><small>旋律の表示と採点は v1.5 で追加予定</small>${icon("chev")}</button>
+        <div class="pitch-body"><canvas id="pitchCanvas" aria-hidden="true"></canvas></div>
       </div>
     </div>`;
 
@@ -463,8 +546,15 @@ async function viewPlayer(id) {
   $$("[data-mute]").forEach(b => b.onclick = () => { const s = b.dataset.mute; engine.setMuted(s, !engine.muted[s]); syncMixer(); syncQuick(); });
   const setFs = d => { const v = Math.max(16, Math.min(40, (Number(t.lyric_fs) || 24) + d)); t.lyric_fs = v; $("#lyrics").style.setProperty("--lyfs", v + "px"); $("#fsVal").textContent = v + "px"; persist({ lyric_fs: v }); };
   $("#fsUp").onclick = () => setFs(2); $("#fsDown").onclick = () => setFs(-2);
-  $$("[data-color]").forEach(b => b.onclick = () => { t.lyric_color = b.dataset.color; $("#lyrics").style.setProperty("--lycolor", b.dataset.color); $$("[data-color]").forEach(x => x.setAttribute("aria-pressed", String(x === b))); persist({ lyric_color: b.dataset.color }); });
-  $$("[data-off]").forEach(b => b.onclick = () => { t.lyric_offset = Math.round((userOffset() + Number(b.dataset.off)) * 10) / 10; $("#offVal").textContent = fmtOff(t.lyric_offset); lastLine = -2; persist({ lyric_offset: t.lyric_offset }); });
+  $$("[data-color]").forEach(b => b.onclick = () => { t.lyric_color = b.dataset.color; if (b.dataset.color) $("#lyrics").style.setProperty("--lycolor", b.dataset.color); else $("#lyrics").style.removeProperty("--lycolor"); $$("[data-color]").forEach(x => x.setAttribute("aria-pressed", String(x === b))); persist({ lyric_color: b.dataset.color }); });
+  const setOff = v => { t.lyric_offset = Math.round(v * 10) / 10; $("#offVal").textContent = fmtOff(t.lyric_offset); $("#offVal").disabled = !t.lyric_offset; lastLine = -2; persist({ lyric_offset: t.lyric_offset }); };
+  $$("[data-off]").forEach(b => b.onclick = () => setOff(userOffset() + Number(b.dataset.off)));
+  $("#offVal").onclick = () => setOff(0);
+  $("#pitchToggle").onclick = () => {
+    const open = !pitchOpen();
+    try { localStorage.setItem("hamoru.pitchOpen", open ? "1" : "0"); } catch {}
+    $(".pitch").classList.toggle("open", open); $("#pitchToggle").setAttribute("aria-expanded", String(open));
+  };
   $("#btnFull").onclick = () => $(".ly-panel").requestFullscreen?.();
   $("#btnLyrics").onclick = editLyrics;
   $("#btnTranslate").onclick = translateLyrics;
@@ -480,7 +570,7 @@ function renderLyrics() {
     box.innerHTML = `<div class="ly-empty"><div><p>この曲にはまだ歌詞がありません。</p><button class="btn primary" id="addLy">${icon("edit")}歌詞を追加する</button></div></div>`;
     $("#addLy").onclick = editLyrics; return;
   }
-  box.innerHTML = L.lines.map((l, i) => `<div class="ly" data-i="${i}" data-t="${l.time}"><span class="ts">[${mmss(l.time)}]</span><div class="tx"><div class="o">${esc(l.text) || "♪"}</div>${l.translation && l.translation !== l.text ? `<div class="t">${esc(l.translation)}</div>` : ""}</div></div>`).join("");
+  box.innerHTML = L.lines.map((l, i) => `<div class="ly" data-i="${i}" data-t="${l.time}"><span class="ts">[${mmss(l.time)}]</span><div class="tx"><div class="o"><span>${esc(l.text) || "♪"}</span></div>${l.translation && l.translation !== l.text ? `<div class="t">${esc(l.translation)}</div>` : ""}</div></div>`).join("");
   $$(".ly", box).forEach(el => el.onclick = () => engine.seek(Number(el.dataset.t) - (L.offset || 0) - userOffset() + 0.01));
   lastLine = -2;
 }
@@ -531,7 +621,7 @@ function renderLibraryRows() {
   const q = state.query.toLowerCase();
   const rows = state.tracks.filter(t => !q || `${t.title} ${t.artist}`.toLowerCase().includes(q));
   body.innerHTML = rows.length ? rows.map(t => `<tr>
-    <td><div class="t-title"><div class="cover mini" style="${coverStyle(t.title)}">${initial(t.title)}</div><div><b>${esc(t.title)}</b><div class="muted small">${esc(t.artist || "—")}</div></div></div></td>
+    <td><div class="t-title"><div class="cover mini" style="${coverStyle(t.title)}">${coverArt(t)}</div><div><b>${esc(t.title)}</b><div class="muted small">${esc(t.artist || "—")}</div></div></div></td>
     <td class="muted">${t.duration ? mmss(t.duration) : "—"}</td><td>${t.key ? esc(t.key.label) : "—"}</td><td>${t.key?.bpm ? Math.round(t.key.bpm) : "—"}</td><td>${MODE_LABEL[t.options?.mode] || "—"}</td>
     <td>${t.status === "done" ? `<span class="tag ok">完了</span>` : t.status === "error" ? `<span class="tag amber">失敗</span>` : `<span class="tag ice">${t.progress || 0}%</span>`}</td>
     <td style="text-align:right;white-space:nowrap">${t.status === "done" ? `<button class="btn sm" data-open="${t.id}">${icon("play")}再生</button>` : ""} <button class="btn sm ghost" data-del="${t.id}" aria-label="${esc(t.title)} を削除">削除</button></td></tr>`).join("")
@@ -643,9 +733,9 @@ const ROADMAP = [
   { phase: "v1.x ― 第2期", note: "歌う体験を良くする（1バージョンに1〜3つ）", items: [
     ["done", "v1.1 独立したアプリ画面", "ブラウザではなく専用ウィンドウで起動"],
     ["done", "v1.1 分離の高速化", "2分16秒の曲で 99秒 → 25秒。モデルを曲をまたいで使い回す"],
-    ["plan", "v1.2 テーマカラー", "アクセント色6種類 × ダーク／ライト"],
-    ["plan", "v1.2 画面と一体のタイトルバー", "最小化・最大化・閉じるを上部バーに入れる"],
-    ["plan", "v1.2 画面の磨き込み", "押したときの反応、ジャケット表示、歌詞の見せ方"],
+    ["done", "v1.2 テーマカラー", "アクセント色6種類 × ダーク／ライト"],
+    ["done", "v1.2 画面と一体のタイトルバー", "最小化・最大化・閉じるを上部バーに入れる"],
+    ["done", "v1.2 画面の磨き込み", "押したときの反応、ジャケット表示、歌詞の見せ方、新しいロゴ"],
     ["plan", "v1.3 表示言語の切り替え", "画面の文字を日本語・中文から選べる"],
     ["plan", "v1.3 歌詞の自動タイミング合わせ", "時間のない歌詞を貼るだけで、歌声を聞き取って時間を合わせる"],
     ["plan", "v1.3 ふりがな表示", "日本語の歌詞に読みがなを自動で付ける"],
@@ -676,8 +766,17 @@ async function viewSettings() {
   const s = state.settings, sys = state.system;
   const tabs = { general: "一般", translate: "翻訳", device: "処理環境", about: "このアプリについて" };
   const body = {
-    general: `<section class="box"><h2 class="box-title">${icon("lang")}訳詞の言語</h2><p class="box-desc">再生画面と配信用歌詞の両方に反映されます。訳は曲ごとに保存され、切り替えても消えません。</p>
-      <div class="seg"><button data-lang="ja" aria-pressed="${s.language === "ja"}">日本語（原文＋日本語訳）</button><button data-lang="zh" aria-pressed="${s.language === "zh"}">中文（原文＋中文翻译）</button></div></section>`,
+    general: `<section class="box"><h2 class="box-title">${icon("spark")}見た目</h2><p class="box-desc">画面の明るさとアクセント色を選べます。アクセント色は、選択中の項目・主なボタン・オンになっているスイッチなどに使われます。</p>
+      <div class="theme-row"><span class="theme-lab">明るさ</span><div class="seg"><button data-mode="dark" aria-pressed="${(s.theme?.mode || "dark") === "dark"}">ダーク</button><button data-mode="light" aria-pressed="${s.theme?.mode === "light"}">ライト</button></div></div>
+      <div class="theme-row"><span class="theme-lab">アクセント色</span><div class="accents">${ACCENTS.map(([k, name, c]) => `<button class="accent-opt" data-accent="${k}" aria-pressed="${(s.theme?.accent || "ice") === k}" style="--sw:${c}"><i></i><span>${name}</span></button>`).join("")}</div></div></section>
+      <section class="box"><h2 class="box-title">${icon("expand")}起動時のウィンドウの大きさ</h2><p class="box-desc">アプリを開いたときの幅と高さです。使っている途中は自由に変えられますが、その大きさは覚えません。次に起動したときから反映されます。</p>
+      <div class="theme-row"><span class="theme-lab">大きさ</span><div class="seg"><button data-winmode="auto" aria-pressed="${(s.window?.mode || "auto") === "auto"}">自動（画面に合わせる）</button><button data-winmode="fixed" aria-pressed="${s.window?.mode === "fixed"}">指定する</button></div></div>
+      <div class="theme-row win-fixed" ${s.window?.mode === "fixed" ? "" : "hidden"}><span class="theme-lab">幅 × 高さ</span>
+        <div class="win-size"><select id="winPreset" aria-label="よく使う大きさ"><option value="">よく使う大きさから選ぶ</option>${[[1280, 800], [1366, 768], [1440, 900], [1600, 900], [1600, 1000], [1920, 1080]].map(([w, h]) => `<option value="${w}x${h}">${w} × ${h}</option>`).join("")}</select>
+          <label class="num"><small>幅</small><input type="number" id="winW" min="1100" max="3840" step="10" value="${s.window?.width || 1440}" aria-label="幅"><small>px</small></label><span class="x">×</span><label class="num"><small>高さ</small><input type="number" id="winH" min="700" max="2160" step="10" value="${s.window?.height || 900}" aria-label="高さ"><small>px</small></label></div></div>
+      <div class="theme-row win-fixed set-actions" ${s.window?.mode === "fixed" ? "" : "hidden"}><span class="theme-lab"></span><div class="win-btns"><button class="btn sm" id="winCurrent" ${window.pywebview?.api ? "" : "hidden"}>今の大きさを使う</button><button class="btn sm primary" id="winSave">保存</button></div></div></section>
+      <section class="box"><h2 class="box-title">${icon("lang")}訳詞の言語</h2><p class="box-desc">再生画面と配信用歌詞の両方に反映されます。訳は曲ごとに保存され、切り替えても消えません。</p>
+      <div class="theme-row"><span class="theme-lab">表示する訳</span><div class="seg"><button data-lang="ja" aria-pressed="${s.language === "ja"}">日本語（原文＋日本語訳）</button><button data-lang="zh" aria-pressed="${s.language === "zh"}">中文（原文＋中文翻译）</button></div></div></section>`,
     translate: `<section class="box"><h2 class="box-title">${icon("spark")}自動翻訳（Claude API）</h2><p class="box-desc">API キーはこのパソコンの data/settings.json にだけ保存されます。翻訳するときだけ、歌詞の文字が Anthropic の API に送られます。キーがなくても、訳詞の手入力は使えます。</p>
       <div style="display:flex;gap:8px"><input type="password" id="apiKey" placeholder="${s.has_api_key ? "保存済み（変更する場合のみ入力）" : "sk-ant-…"}" style="flex:1" autocomplete="off"><button class="btn" id="saveKey">保存</button>${s.has_api_key ? `<button class="btn ghost" id="delKey">削除</button>` : ""}</div>
       <p style="margin:12px 0 0">${sys?.translation_ready ? `<span class="tag ok">使えます</span>` : `<span class="tag">未設定</span>`}</p></section>`,
@@ -695,6 +794,17 @@ async function viewSettings() {
     <div class="tabs" role="tablist">${Object.entries(tabs).map(([k, v]) => `<button data-tab="${k}" aria-pressed="${settingsTab === k}">${v}</button>`).join("")}</div>
     ${body[settingsTab]}</div>`;
   $$("[data-tab]").forEach(b => b.onclick = () => { settingsTab = b.dataset.tab; viewSettings(); });
+  const setTheme = async patch => { const theme = { ...(s.theme || {}), ...patch }; applyTheme(theme); await saveSettings({ theme }); viewSettings(); };
+  $$("[data-mode]").forEach(b => b.onclick = () => setTheme({ mode: b.dataset.mode }));
+  $$(".accent-opt").forEach(b => b.onclick = () => setTheme({ accent: b.dataset.accent }));
+  const saveWin = async patch => { await saveSettings({ window: { ...(s.window || {}), ...patch } }); };
+  $$("[data-winmode]").forEach(b => b.onclick = async () => { await saveWin({ mode: b.dataset.winmode }); viewSettings(); });
+  $("#winPreset")?.addEventListener("change", e => { const [w, h] = e.target.value.split("x"); if (w) { $("#winW").value = w; $("#winH").value = h; } });
+  $("#winCurrent")?.addEventListener("click", async () => { const [w, h] = await window.pywebview.api.get_size(); $("#winW").value = w; $("#winH").value = h; });
+  $("#winSave")?.addEventListener("click", async () => {
+    const w = Math.max(1100, Math.min(3840, Number($("#winW").value) || 1440)), h = Math.max(700, Math.min(2160, Number($("#winH").value) || 900));
+    await saveWin({ mode: "fixed", width: w, height: h }); toast(`次の起動から ${w} × ${h} で開きます`); viewSettings();
+  });
   $$("[data-lang]").forEach(b => b.onclick = async () => { await saveSettings({ language: b.dataset.lang }); viewSettings(); toast("訳詞の言語を変更しました"); if (state.track) loadLyrics(); });
   $("#saveKey")?.addEventListener("click", async () => {
     const v = $("#apiKey").value.trim(); if (!v) return toast("API キーを入力してください", true);
@@ -707,6 +817,8 @@ async function viewSettings() {
 (async function boot() {
   try { [state.settings, state.system] = await Promise.all([api("/api/settings"), api("/api/system")]); }
   catch { $("#view").innerHTML = `<div class="box empty">サーバーに接続できません。run.py が起動しているか確認してください。</div>`; return; }
+  applyTheme(state.settings.theme);
+  setupAppWindow();  // pywebviewready が先に来ていた場合
   const d = state.system.devices;
   $("#deviceChip").innerHTML = `<div class="avatar">${icon("chip")}</div><div><b>${d.cuda ? "GPU で処理" : "CPU で処理"}</b><span>${esc(d.cuda ? d.gpu_name || "NVIDIA GPU" : "GPU なし")}</span></div>`;
   live.connect(); engine.setMaster(0.85);
