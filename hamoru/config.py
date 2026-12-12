@@ -69,7 +69,8 @@ GPU_MODEL_PRESETS: dict[str, dict] = {
 }
 
 DEFAULT_SETTINGS: dict[str, Any] = {
-    "language": "ja",  # UI と歌詞翻訳の言語（ja / zh）
+    "language": "ja",  # 訳詞の言語（ja / zh）
+    "ui_lang": "ja",  # v1.4：画面の言語（ja / zh / en）
     "device": "auto",  # auto / cuda / cpu
     "quality": "medium",
     "mode": "harmony",  # harmony（ハモリ残し）/ inst（完全インスト）/ three（3トラック）
@@ -119,6 +120,8 @@ def load_settings() -> dict[str, Any]:
 
 
 def save_settings(patch: dict[str, Any]) -> dict[str, Any]:
+    if "ui_lang" in patch and patch["ui_lang"] not in ("ja", "zh", "en"):
+        patch = {k: v for k, v in patch.items() if k != "ui_lang"}
     with _lock:
         merged = _merge(load_settings(), patch)
         SETTINGS_PATH.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")

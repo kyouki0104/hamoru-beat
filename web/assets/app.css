@@ -320,10 +320,11 @@ input[type="range"]::-moz-range-thumb { width: 12px; height: 12px; border: 0; bo
 .console-note { font-size: 11.5px; color: var(--dim); margin: 8px 0 2px; }
 
 /* 歌詞（v1.2）：枠と背景をなくし、画面にそのまま浮かべる。上下は背景へ溶けるようにフェード */
-.ly-panel { position: relative; min-height: 0; overflow: hidden; }
+.ly-panel { position: relative; min-height: 0; overflow: hidden; container-type: size; }
+.ly-panel:fullscreen { background: var(--bg, #101217); }
 .ly-tools { position: absolute; top: 14px; right: 14px; z-index: 2; display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 14px; background: color-mix(in srgb, var(--card) 92%, transparent); border: 1px solid var(--line-2); backdrop-filter: blur(12px); }
 .ly-tools .row1 { display: flex; align-items: center; gap: 8px; }
-.ly-tools .row2 { display: flex; gap: 6px; }
+.ly-tools .row2 { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 470px; }
 .fs { display: inline-flex; align-items: center; height: 28px; border-radius: 8px; border: 1px solid var(--line-2); }
 .fs button { width: 26px; height: 26px; border: 0; background: none; cursor: pointer; color: var(--mist); display: grid; place-items: center; }
 .fs span { font-size: 11.5px; min-width: 38px; text-align: center; color: var(--frost); font-variant-numeric: tabular-nums; }
@@ -334,7 +335,7 @@ input[type="range"]::-moz-range-thumb { width: 12px; height: 12px; border: 0; bo
 .ly-side .off { font-size: 11px; color: var(--accent); font-variant-numeric: tabular-nums; border: 0; background: none; padding: 2px 4px; border-radius: 6px; cursor: pointer; font-family: inherit; }
 .ly-side .off:disabled { color: var(--dim); cursor: default; }
 .ly-side .off:not(:disabled):hover { background: var(--accent-soft); }
-.ly-scroll { position: absolute; inset: 0; overflow-y: auto; scrollbar-width: none; padding: 42% 90px 46% 10px; -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 26%, #000 74%, transparent 100%); mask-image: linear-gradient(180deg, transparent 0%, #000 26%, #000 74%, transparent 100%); }
+.ly-scroll { position: absolute; inset: 0; overflow-y: auto; scrollbar-width: none; padding: 46cqh 90px 50cqh 10px; /* 上下の余白は高さに合わせる（幅に合わせると全画面で歌詞が下に寄る・DEVLOG #71） */ -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 26%, #000 74%, transparent 100%); mask-image: linear-gradient(180deg, transparent 0%, #000 26%, #000 74%, transparent 100%); }
 .ly-scroll::-webkit-scrollbar { display: none; }
 .ly { display: grid; grid-template-columns: 64px 1fr; align-items: baseline; gap: 14px; padding: 8px 0; cursor: pointer; opacity: .3; transition: opacity .35s, transform .35s var(--ease); }
 .ly:hover { opacity: .6; }
@@ -796,3 +797,17 @@ a.store-link:hover { color: var(--accent); }
 .pl-newrow input { flex: 1; height: 36px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--field); color: var(--frost); font: inherit; font-size: 14px; outline: none; }
 .pl-newrow input:focus { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
 .drop-btns .btn svg { width: 15px; height: 15px; margin: 0; }
+
+/* ---------- ふりがな（v1.4・DEVLOG #68） ---------- */
+.ly-scroll.furi .ly .o { line-height: 2.05; }
+.ly .o rt { font-size: .46em; font-weight: 700; letter-spacing: .02em; color: var(--mist); -webkit-text-fill-color: var(--mist); }
+.ly.cur .o rt { color: var(--frost); -webkit-text-fill-color: var(--frost); }
+#btnFuri[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.rd-list { display: grid; gap: 6px; max-height: 50vh; overflow: auto; margin: 12px 0; padding-right: 4px; }
+.rd-row { display: grid; grid-template-columns: minmax(80px, 1fr) minmax(80px, 1fr) 1.4fr; gap: 10px; align-items: center; padding: 6px 10px; border-radius: 10px; background: var(--card-2); }
+.rd-row b { font-size: 16px; }
+.rd-row input, .rd-add input { width: 100%; height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--field); color: var(--frost); font: inherit; font-size: 14px; outline: none; }
+.rd-row input:focus, .rd-add input:focus { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+.rd-add { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; }
+.modal.rd { width: min(680px, 94vw); }
+.rd-row .muted { font-size: 13px; }
