@@ -36,4 +36,42 @@ def test_installer_script_lists_existing_files():
     text = iss.decode("utf-8-sig")
     for name in ("app.py", "run.py", "requirements.txt", "LICENSE", "README.md", "web\\assets\\icon.ico"):
         assert (ROOT / name.replace("\\", "/")).exists(), name
-    assert "PrivilegesRequired=lowest" in text and "hamoru.bootstrap" in text
+    assert "PrivilegesRequired=lowest" in text and "hamoru.setup_ui" in text
+    for img in ("wizard-large.bmp", "wizard-large-200.bmp", "wizard-small.bmp", "wizard-small-200.bmp"):
+        assert (ROOT / "installer" / img).exists(), img
+    assert (ROOT / "web" / "setup.html").exists()
+
+
+def test_runner_parses_pip_output():
+    import sys
+    ev = []
+    r = b.Runner(ev.append)
+    code = ("print('Collecting torch');print('Downloading torch-2.9.0%2Bcu126-cp311-cp311-win_amd64.whl (2.4 GB)');"
+            "print('Progress 100 of 400');print('Progress 400 of 400');print('Successfully installed torch')")
+    assert r._run([sys.executable, "-c", code]) == 0
+    assert {"type": "download", "name": "torch", "size": "2.4 GB"} in ev
+    assert {"type": "progress", "done": 400, "total": 400} in ev
+    assert any(e["type"] == "log" and "Successfully" in e["line"] for e in ev)
+
+
+def test_setup_ui_api(monkeypatch):
+    from hamoru import setup_ui
+    calls = []
+
+    class FakeRunner:
+        def __init__(self, emit, want_ai=False, repair=False):
+            self.emit = emit; calls.append((want_ai, repair))
+        def run(self):
+            self.emit({"type": "step", "key": "check"}); self.emit({"type": "done", "ok": True}); return True
+
+    monkeypatch.setattr(setup_ui, "Runner", FakeRunner)
+    api = setup_ui.Api(["--lang", "zh", "--repair"])
+    assert api.config() == {"lang": "zh", "ai": False, "update": False}
+    assert api.start(True)
+    import time
+    for _ in range(50):
+        r = api.poll(0)
+        if r["finished"]:
+            break
+        time.sleep(0.02)
+    assert r["finished"] is True and r["events"][-1]["type"] == "done" and calls == [(True, True)]

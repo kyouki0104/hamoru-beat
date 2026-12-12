@@ -52,7 +52,8 @@ def main(req_path: str) -> int:
         _shim()  # torchaudio が配布されていない PyTorch でも stable-ts を動かす
         import stable_whisper
     except Exception as e:
-        say(error=f"AI の部品が入っていません（install-ai-lyrics.bat を実行してください）：{e}")
+        from hamoru.config import AI_PARTS_HINT
+        say(error=f"AI の部品が入っていません（{AI_PARTS_HINT}）：{e}")
         return 2
     device = req.get("device") or ("cuda" if torch.cuda.is_available() else "cpu")
     model_name = req.get("model") or ("small" if device == "cuda" else "base")

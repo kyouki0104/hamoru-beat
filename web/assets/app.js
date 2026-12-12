@@ -1298,6 +1298,7 @@ async function viewSettings() {
     device: `<section class="box"><h2 class="box-title">${icon("chip")}処理環境</h2>
       <div class="srow"><span>GPU</span><span class="muted">${sys?.devices?.cuda ? esc(sys.devices.gpu_name || "NVIDIA GPU") : "見つかりません（CPU で処理）"}</span></div>
       <div class="srow"><span>保存先</span><span class="muted">Hamoru Beat ／ data</span></div>
+      <div class="srow"><span>入れ方</span><span class="muted">${sys?.installed ? "インストーラー版" : "開発版（Python を自分で用意）"}</span></div>
       <div class="srow"><span>分離エンジン</span><span class="muted">audio-separator（UVR / RoFormer モデル）</span></div>
       <div class="srow"><span>キー解析</span><span class="muted">librosa ＋ Krumhansl–Schmuckler 法</span></div></section>`,
     about: `<section class="box"><h2 class="box-title"><span class="title-logo"><img src="/assets/icon.svg" alt=""></span>Hamoru Beat v${esc(sys?.version || "")}</h2>
@@ -1305,7 +1306,10 @@ async function viewSettings() {
       <div class="theme-row"><span class="theme-lab">開発</span><span>遊星（YUSEI）</span></div>
       <div class="theme-row"><span class="theme-lab">ソースコード</span><a class="link" href="https://github.com/kyouki0104/hamoru-beat" target="_blank" rel="noopener">github.com/kyouki0104/hamoru-beat</a></div>
       <div class="theme-row"><span class="theme-lab">使っている技術</span><span class="muted">音源分離に audio-separator（MIT）と Ultimate Vocal Remover コミュニティのモデル、解析に librosa（ISC）</span></div>
-      <div class="theme-row"><span class="theme-lab">対応していないもの</span><span class="muted">配信サービスの暗号化された音源</span></div></section>`,
+      <div class="theme-row"><span class="theme-lab">対応していないもの</span><span class="muted">配信サービスの暗号化された音源</span></div></section>
+      <section class="box"><h2 class="box-title">${icon("up")}更新</h2><p class="box-desc">起動したときに、GitHub に新しい版が出ていないかを調べます（1 日 1 回まで）。送るのは問い合わせだけで、曲や設定は送りません。</p>
+      <div class="theme-row"><span class="theme-lab">新しい版のお知らせ</span><div class="seg"><button data-updcheck="1" aria-pressed="${s.update_check !== false}">オン</button><button data-updcheck="0" aria-pressed="${s.update_check === false}">オフ</button></div></div>
+      <div class="theme-row"><span class="theme-lab">今の版</span><span>v${esc(sys?.version || "")} <button class="btn sm" id="updNow">${icon("refresh")}今すぐ確認</button></span></div></section>`,
   };
   $("#view").innerHTML = `<div class="settings">
     <div class="settings-head"><div><h1 class="page-title">設定</h1><p class="page-lead">よく使う設定をまとめています。</p></div><span class="tag">v${esc(sys?.version || "")}</span></div>
@@ -1323,6 +1327,13 @@ async function viewSettings() {
     const w = Math.max(1100, Math.min(3840, Number($("#winW").value) || 1440)), h = Math.max(700, Math.min(2160, Number($("#winH").value) || 900));
     await saveWin({ mode: "fixed", width: w, height: h }); toast(`次の起動から ${w} × ${h} で開きます`); viewSettings();
   });
+  $$("[data-updcheck]").forEach(b => b.onclick = async () => { await saveSettings({ update_check: b.dataset.updcheck === "1" }); viewSettings(); });
+  if ($("#updNow")) $("#updNow").onclick = async () => {
+    await saveSettings({ skip_version: "" });
+    const u = await checkUpdate(true);
+    if (!u) toast("確認できませんでした（インターネットの接続を確かめてください）", true);
+    else if (!u.newer) toast(`いまの v${u.current} がいちばん新しい版です`);
+  };
   $$("[data-uilang]").forEach(b => b.onclick = async () => { const l = b.dataset.uilang; window.HamoruI18n?.setLang(l); await saveSettings({ ui_lang: l }); viewSettings(); toast("表示言語を変更しました"); });
   $$("[data-automatch]").forEach(b => b.onclick = async () => { await saveSettings({ auto_match: b.dataset.automatch === "1" }); viewSettings(); });
   $$("[data-lang]").forEach(b => b.onclick = async () => { await saveSettings({ language: b.dataset.lang }); viewSettings(); toast("訳詞の言語を変更しました"); if (state.track) loadLyrics(); });
@@ -1331,6 +1342,61 @@ async function viewSettings() {
     await saveSettings({ anthropic_api_key: v }); state.system = await api("/api/system"); toast("API キーを保存しました"); viewSettings();
   });
   $("#delKey")?.addEventListener("click", async () => { await saveSettings({ anthropic_api_key: "" }); state.system = await api("/api/system"); toast("API キーを削除しました"); viewSettings(); });
+}
+
+// ---------- 新しい版のお知らせと一括更新（v1.5・DEVLOG #74） ----------
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const mb = n => (n / 1048576).toFixed(n > 104857600 ? 0 : 1);
+let updInfo = null;
+async function checkUpdate(force = false) {
+  try { updInfo = await api(`/api/update${force ? "?force=1" : ""}`); } catch { return null; }
+  if (updInfo.newer && (!updInfo.skipped || force)) showUpdateCard();
+  return updInfo;
+}
+function showUpdateCard() {
+  let card = $("#updCard");
+  if (!card) { card = document.createElement("div"); card.id = "updCard"; card.className = "upd-card"; card.setAttribute("role", "status"); document.body.append(card); }
+  const u = updInfo;
+  card.innerHTML = `<button class="upd-x" id="updX" aria-label="閉じる">×</button>
+    <div class="upd-head"><span class="upd-ic">${icon("up")}</span><div><b>新しい版 v${esc(u.latest)} が出ました</b><small>いまは v${esc(u.current)}</small></div></div>
+    <div class="upd-body" id="updBody">
+      ${u.can_auto ? `<p class="upd-note">ダウンロードしたら Hamoru Beat をいったん閉じて更新し、終わると開き直します。曲・歌詞・設定はそのまま残ります。</p>` : `<p class="upd-note">${u.installed ? "" : "開発版では自動で更新しません。git で新しいコードを取り込んでください。"}</p>`}
+      <div class="upd-actions">
+        ${u.can_auto ? `<button class="btn primary sm" id="updGo">${icon("up")}今すぐ更新（${mb(u.size)} MB）</button>` : `<button class="btn primary sm" id="updPage">${icon("ext")}ダウンロードのページを開く</button>`}
+        <button class="btn sm" id="updNotes">${icon("ext")}更新内容</button>
+      </div>
+      <button class="linkbtn upd-skip" id="updSkip">この版は知らせない</button>
+    </div>`;
+  card.classList.add("show");
+  const open = () => window.open(u.url, "_blank", "noopener");
+  $("#updX").onclick = () => card.classList.remove("show");
+  $("#updNotes").onclick = open;
+  if ($("#updPage")) $("#updPage").onclick = open;
+  $("#updSkip").onclick = async () => { await saveSettings({ skip_version: u.latest }); card.classList.remove("show"); toast("この版のお知らせを止めました（設定から確認できます）"); };
+  if ($("#updGo")) $("#updGo").onclick = startUpdate;
+}
+async function startUpdate() {
+  if (engine.playing) { engine.toggle(); onEngineChange(); }
+  try { await api("/api/update/download", { method: "POST" }); } catch (e) { return toast(e.message, true); }
+  const body = $("#updBody");
+  const draw = st => {
+    const pct = st.total ? Math.min(100, st.done / st.total * 100) : 0;
+    body.innerHTML = `<p class="upd-note">${st.state === "ready" ? "インストーラーを開きます。Hamoru Beat はいったん閉じ、更新が終わると開き直します…" : "インストーラーをダウンロードしています…"}</p>
+      <div class="upd-bar"><i style="width:${pct.toFixed(1)}%"></i></div><small class="muted">${mb(st.done || 0)} / ${mb(st.total || 0)} MB</small>`;
+  };
+  for (;;) {
+    let st; try { st = await api("/api/update/status"); } catch { await sleep(1000); continue; }
+    if (st.state === "failed") {
+      body.innerHTML = `<p class="upd-note err">うまくいきませんでした：${esc(st.error || "")}</p><div class="upd-actions"><button class="btn primary sm" id="updRetry">${icon("refresh")}もう一度</button><button class="btn sm" id="updPage2">${icon("ext")}ダウンロードのページを開く</button></div>`;
+      $("#updRetry").onclick = startUpdate; $("#updPage2").onclick = () => window.open(updInfo.url, "_blank", "noopener");
+      return;
+    }
+    draw(st);
+    if (st.state === "ready") break;
+    await sleep(400);
+  }
+  await sleep(1200);
+  try { await api("/api/update/install", { method: "POST" }); } catch (e) { toast(e.message, true); }
 }
 
 // ---------- 起動 ----------
@@ -1345,4 +1411,5 @@ async function viewSettings() {
   live.connect(); engine.setMaster(0.85);
   await refreshTracks(); await route();
   requestAnimationFrame(tick);
+  setTimeout(() => checkUpdate(), 4000);  // 起動の邪魔をしないよう少し待ってから
 })();

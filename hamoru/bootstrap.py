@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -86,27 +87,100 @@ def requirements_for(mode: str, src: Path) -> list[str]:
 
 
 # ---------- 実行 ----------
-def pip(*args: str) -> None:
-    cmd = [sys.executable, "-m", "pip", *args, "--disable-pip-version-check", "--no-warn-script-location"]
-    for attempt in (1, 2):  # ネットワークが一瞬切れることがあるので 1 回だけやり直す
-        if subprocess.call(cmd) == 0:
+_PROGRESS = re.compile(r"Progress (\d+) of (\d+)")
+_DOWNLOADING = re.compile(r"Downloading (\S+?)(?:-\d[^\s]*)?\.(?:whl|tar\.gz)(?: \(([^)]+)\))?")
+
+
+class Runner:
+    """準備の手順を進め、進み具合を on_event に知らせる（黒い窓・セットアップ画面の両方から使う）。
+
+    on_event に渡すもの：
+      {"type": "step", "n": 1, "total": 4, "key": "check"}
+      {"type": "info", "key": "gpu", "value": "NVIDIA GeForce RTX 2060"}
+      {"type": "download", "name": "torch", "size": "2.4 GB"}
+      {"type": "progress", "done": 123, "total": 456}
+      {"type": "log", "line": "..."}
+      {"type": "done", "ok": True} / {"type": "done", "ok": False, "error": "..."}
+    """
+
+    STEPS = ["check", "pip", "torch", "deps", "ai"]
+
+    def __init__(self, on_event, want_ai: bool = False, repair: bool = False):
+        self.emit = on_event
+        self.want_ai = want_ai
+        self.repair = repair
+
+    def _run(self, cmd: list[str]) -> int:
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", bufsize=1)
+        assert p.stdout is not None
+        for line in p.stdout:
+            line = line.rstrip()
+            if not line:
+                continue
+            m = _PROGRESS.search(line)
+            if m:
+                self.emit({"type": "progress", "done": int(m.group(1)), "total": int(m.group(2))})
+                continue
+            m = None if ".metadata" in line else _DOWNLOADING.search(line)
+            if m:
+                self.emit({"type": "download", "name": m.group(1), "size": m.group(2) or ""})
+            self.emit({"type": "log", "line": line[:400]})
+        return p.wait()
+
+    def pip(self, *args: str) -> None:
+        cmd = [sys.executable, "-m", "pip", *args, "--disable-pip-version-check", "--no-warn-script-location", "--progress-bar", "raw"]
+        for attempt in (1, 2):  # ネットワークが一瞬切れることがあるので 1 回だけやり直す
+            if self._run(cmd) == 0:
+                return
+            if attempt == 1:
+                self.emit({"type": "log", "line": "retry"})
+                time.sleep(3)
+        raise RuntimeError("pip " + " ".join(a for a in args[:3] if not a.startswith("http")))
+
+    def ensure_pip(self) -> None:
+        try:
+            import pip  # noqa: F401
             return
-        if attempt == 1:
-            say("  うまくいかなかったので、もう一度試します… / 失败了，正在重试…")
-            time.sleep(3)
-    raise RuntimeError("pip " + " ".join(args[:3]))
+        except ImportError:
+            pass
+        if not GET_PIP.exists():
+            raise RuntimeError("get-pip.py が見つかりません")
+        if self._run([sys.executable, str(GET_PIP), "--no-warn-script-location"]) != 0:
+            raise RuntimeError("pip の準備")
 
+    def run(self) -> bool:
+        total = 4 + (1 if self.want_ai else 0)
+        try:
+            self.emit({"type": "step", "n": 1, "total": total, "key": "check"})
+            gpu, name = has_nvidia_gpu()
+            mode = "gpu" if gpu else "cpu"
+            self.emit({"type": "info", "key": "gpu", "value": name if gpu else ""})
+            write_status(state="installing", mode=mode, gpu=name)
 
-def ensure_pip() -> None:
-    try:
-        import pip  # noqa: F401
-        return
-    except ImportError:
-        pass
-    if not GET_PIP.exists():
-        raise RuntimeError("get-pip.py が見つかりません")
-    if subprocess.call([sys.executable, str(GET_PIP), "--no-warn-script-location"]) != 0:
-        raise RuntimeError("pip の準備")
+            self.emit({"type": "step", "n": 2, "total": total, "key": "pip"})
+            self.ensure_pip()
+
+            self.emit({"type": "step", "n": 3, "total": total, "key": "torch"})
+            if torch_ok(mode) and not self.repair:
+                self.emit({"type": "info", "key": "skip", "value": "torch"})
+            else:
+                self.pip("install", "torch", "--index-url", TORCH_INDEX[mode])
+
+            self.emit({"type": "step", "n": 4, "total": total, "key": "deps"})
+            self.pip("install", *requirements_for(mode, ROOT / "requirements.txt"))
+
+            if self.want_ai:
+                self.emit({"type": "step", "n": 5, "total": total, "key": "ai"})
+                if self._run([sys.executable, "-m", "hamoru.setup_ai"]) != 0:
+                    self.emit({"type": "info", "key": "ai_failed", "value": ""})
+
+            write_status(state="ok", mode=mode, gpu=name, python=sys.version.split()[0])
+            self.emit({"type": "done", "ok": True})
+            return True
+        except Exception as e:  # noqa: BLE001 — 何が起きても、次にどうするかを伝える
+            write_status(state="failed", error=str(e)[:300])
+            self.emit({"type": "done", "ok": False, "error": str(e)[:300]})
+            return False
 
 
 def torch_ok(mode: str) -> bool:
@@ -127,58 +201,57 @@ def write_status(**kw) -> None:
     STATUS.write_text(json.dumps(old, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+# ---------- 黒い窓（コンソール）で動かすとき ----------
+_CONSOLE_TEXT = {
+    "check": ("パソコンを調べています", "正在检查电脑"),
+    "pip": ("pip を準備しています", "正在准备 pip"),
+    "torch": ("PyTorch を入れています（いちばん大きい部品です）", "正在安装 PyTorch（最大的组件，需要一些时间）"),
+    "deps": ("分離エンジン・画面などの部品を入れています", "正在安装分离引擎和界面组件"),
+    "ai": ("AI で歌詞の時間を合わせる部品を入れています（約 1GB）", "正在安装 AI 歌词对时间组件（约 1GB）"),
+}
+
+
+def _console_event(ev: dict) -> None:
+    t = ev["type"]
+    if t == "step":
+        ja, zh = _CONSOLE_TEXT[ev["key"]]
+        step(ev["n"], ev["total"], ja, zh)
+    elif t == "info" and ev["key"] == "gpu":
+        say(f"  → NVIDIA GPU：{ev['value']}（GPU 版を入れます / 安装 GPU 版）" if ev["value"] else "  → NVIDIA GPU なし（CPU 版を入れます / 没有 NVIDIA 显卡，安装 CPU 版）")
+    elif t == "info" and ev["key"] == "skip":
+        say("  → すでに入っています / 已安装，跳过")
+    elif t == "download":
+        say(f"  ↓ {ev['name']} {ev['size']}")
+    elif t == "progress":
+        pct = ev["done"] * 100 // max(1, ev["total"])
+        print(f"\r    {pct:3d}%  {ev['done'] / 1048576:7.1f} / {ev['total'] / 1048576:.1f} MB", end="", flush=True)
+        if ev["done"] >= ev["total"]:
+            print()
+    elif t == "done":
+        say()
+        if ev["ok"]:
+            say("完了しました。Hamoru Beat を開けます。 / 完成！现在可以打开 Hamoru Beat 了。")
+        else:
+            say(f"✖ うまくいきませんでした：{ev.get('error', '')}")
+            say("  インターネットの接続を確かめてから、スタートメニューの「Hamoru Beat の修復」を実行してください。")
+            say("  安装失败。请检查网络后，运行开始菜单里的「Hamoru Beat の修復」。")
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     _console_utf8()
-    want_ai, repair = "--ai" in argv, "--repair" in argv
-    total = 4 + (1 if want_ai else 0)
     say("=" * 60)
     say("  Hamoru Beat  部品の準備 / 正在准备组件")
     say("  インターネットから部品をダウンロードします（GPU 版で 2〜3GB）。")
     say("  需要从网络下载组件（GPU 版约 2～3GB），请保持联网，不要关闭此窗口。")
     say("=" * 60)
-    try:
-        step(1, total, "パソコンを調べています", "正在检查电脑")
-        gpu, name = has_nvidia_gpu()
-        mode = "gpu" if gpu else "cpu"
-        say(f"  → {'NVIDIA GPU：' + name + '（GPU 版を入れます / 安装 GPU 版）' if gpu else 'NVIDIA GPU なし（CPU 版を入れます / 没有 NVIDIA 显卡，安装 CPU 版）'}")
-        write_status(state="installing", mode=mode, gpu=name)
-
-        step(2, total, "pip を準備しています", "正在准备 pip")
-        ensure_pip()
-
-        step(3, total, "PyTorch を入れています（いちばん大きい部品です）", "正在安装 PyTorch（最大的组件，需要一些时间）")
-        if torch_ok(mode) and not repair:
-            say("  → すでに入っています / 已安装，跳过")
-        else:
-            pip("install", "torch", "--index-url", TORCH_INDEX[mode])
-
-        step(4, total, "分離エンジン・画面などの部品を入れています", "正在安装分离引擎和界面组件")
-        pip("install", *requirements_for(mode, ROOT / "requirements.txt"))
-
-        if want_ai:
-            step(5, total, "AI で歌詞の時間を合わせる部品を入れています（約 1GB）", "正在安装 AI 歌词对时间组件（约 1GB）")
-            if subprocess.call([sys.executable, "-m", "hamoru.setup_ai"]) != 0:
-                say("  ⚠ AI の部品は入りませんでした。あとで「Hamoru Beat の修復」から入れ直せます。")
-                say("    AI 组件安装失败，之后可以用开始菜单里的「Hamoru Beat の修復」重新安装。")
-
-        write_status(state="ok", mode=mode, gpu=name, python=sys.version.split()[0])
-        say()
-        say("完了しました。Hamoru Beat を開けます。 / 完成！现在可以打开 Hamoru Beat 了。")
-        return 0
-    except Exception as e:  # noqa: BLE001 — 何が起きても、次にどうするかを伝える
-        write_status(state="failed", error=str(e)[:300])
-        say()
-        say(f"✖ うまくいきませんでした：{e}")
-        say("  インターネットの接続を確かめてから、スタートメニューの「Hamoru Beat の修復」を実行してください。")
-        say("  安装失败。请检查网络后，运行开始菜单里的「Hamoru Beat の修復」。")
-        return 1
-    finally:
-        if "--no-pause" not in argv and sys.stdin and sys.stdin.isatty():
-            try:
-                input("\nEnter キーで閉じます / 按 Enter 关闭 ")
-            except EOFError:
-                pass
+    ok = Runner(_console_event, want_ai="--ai" in argv, repair="--repair" in argv).run()
+    if "--no-pause" not in argv and sys.stdin and sys.stdin.isatty():
+        try:
+            input("\nEnter キーで閉じます / 按 Enter 关闭 ")
+        except EOFError:
+            pass
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":
