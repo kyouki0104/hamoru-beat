@@ -54,6 +54,10 @@ class Api:
         subprocess.Popen([str(exe), str(ROOT / "app.py")], cwd=str(ROOT), close_fds=True)
         self.close()
 
+    def minimize(self) -> None:
+        if self._window:
+            self._window.minimize()
+
     def close(self) -> None:
         if self._window:
             self._window.destroy()
@@ -87,8 +91,9 @@ def main(argv: list[str] | None = None) -> int:
         return _fallback_console(args)
     api = Api(args)
     try:
-        window = webview.create_window("Hamoru Beat セットアップ", str(PAGE), js_api=api, width=760, height=560,
-                                       resizable=False, background_color="#101217")
+        # インストーラーの窓と同じ大きさ・同じ場所（画面の真ん中）に、枠なしで開く（上のバーは setup.html が描く）
+        window = webview.create_window("Hamoru Beat", str(PAGE), js_api=api, width=760, height=480,
+                                       resizable=False, frameless=True, easy_drag=False, background_color="#101217")
         api._window = window
         webview.start(private_mode=True)
     except Exception:
