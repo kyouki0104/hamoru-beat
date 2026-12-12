@@ -252,10 +252,31 @@ def open_in_browser(reason: str) -> None:
     uvicorn.run("hamoru.server:app", host=HOST, port=PORT, log_level="warning")
 
 
+def missing_parts() -> list[str]:
+    """動くのに必要な部品のうち、入っていないもの（インストール版で準備が途中で止まったとき用・DEVLOG #72）。"""
+    import importlib.util
+    return [m for m in ("fastapi", "uvicorn", "numpy", "soundfile") if importlib.util.find_spec(m) is None]
+
+
+def show_message(text: str) -> None:
+    """pythonw ではコンソールがないので、Windows のメッセージボックスで伝える。"""
+    logging.error(text)
+    if sys.platform == "win32":
+        ctypes.windll.user32.MessageBoxW(None, text, TITLE, 0x30)
+    else:
+        print(text)
+
+
 def main() -> None:
     _setup_logging()
     os.chdir(ROOT)
     _set_app_id()
+    missing = missing_parts()
+    if missing:
+        show_message("Hamoru Beat の部品が足りません（" + ", ".join(missing) + "）。\n"
+                     "スタートメニューの「Hamoru Beat の修復」を実行してください。\n\n"
+                     "缺少运行组件。请运行开始菜单里的「Hamoru Beat の修復」。")
+        return
     try:
         import webview
     except Exception as e:  # pywebview が入っていない
