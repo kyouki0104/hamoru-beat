@@ -639,4 +639,8 @@ window.HAMORU_DICT = {
   "ダウンロードしたファイルが壊れています（SHA-256 が合いません）": ["下载的文件已损坏（SHA-256 不一致）", "The downloaded file is corrupted (SHA-256 mismatch)"],
   "インストーラーのダウンロードが終わっていません": ["安装包还没下载完", "The installer hasn't finished downloading"],
   "インストーラーが見つかりません": ["找不到安装包", "Installer not found"],
+  "インストーラーを開くだけ。部品は GPU に合わせて自動でダウンロード": ["打开安装包就能装好，组件按显卡自动下载", "Just run the installer; parts are downloaded to match your GPU"],
+  "v1.5 一括更新": ["v1.5 一键更新", "v1.5 One-click updates"],
+  "新しい版が出たらお知らせ。押すだけで更新": ["有新版本时提醒，点一下就能更新", "Get notified about new versions and update with one click"],
+  "v1.5 かんたんインストール": ["v1.5 一键安装", "v1.5 Easy install"],
 };
