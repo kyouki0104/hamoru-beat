@@ -57,6 +57,14 @@ jobs:
           $zip = (Get-ChildItem build/python -Filter "python3*.zip" | Select-Object -First 1).Name
           Set-Content -Path $pth.FullName -Encoding ascii -Value @($zip, ".", "..", "import site")
           Get-Content $pth.FullName
+          # pip and pywebview go in now, so the setup window can open before anything is downloaded
+          build/python/python.exe build/get-pip.py --no-warn-script-location
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          build/python/python.exe -m pip install --no-warn-script-location pywebview
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          build/python/python.exe -c "import webview, sys; print('pywebview', webview.__version__ if hasattr(webview, '__version__') else 'ok', sys.version)"
+          # Simplified Chinese for the installer (unofficial translation from the Inno Setup project)
+          Invoke-WebRequest "https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/Unofficial/ChineseSimplified.isl" -OutFile installer/ChineseSimplified.isl
 
       - name: Build installer (Inno Setup)
         shell: pwsh

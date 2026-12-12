@@ -146,7 +146,8 @@ def start(track_id: str, text: str, device: str | None = None) -> dict:
     if len(lines) < 2:
         raise ValueError("歌詞が短すぎます（2 行以上を入れてください）")
     if not available():
-        raise RuntimeError("AI で時間を合わせる部品が入っていません。Hamoru Beat フォルダの install-ai-lyrics.bat を一度実行してください")
+        from .config import AI_PARTS_HINT
+        raise RuntimeError("AI で時間を合わせる部品が入っていません。" + AI_PARTS_HINT)
     audio = vocal_path(track_id)
     if not audio:
         raise FileNotFoundError("ボーカルの音声が見つかりません")

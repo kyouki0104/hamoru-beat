@@ -21,6 +21,13 @@ UPLOAD_DIR = DATA_DIR / "uploads"
 SETTINGS_PATH = DATA_DIR / "settings.json"
 LOG_DIR = DATA_DIR / "logs"
 
+# v1.5：インストーラーで入れた版か（Python がアプリのフォルダの中にある）。案内の文を切り替えるのに使う
+INSTALLED = (PROJECT_ROOT / "python" / "python.exe").exists()
+AI_PARTS_HINT = ("スタートメニューの「Hamoru Beat Tools」→「AI で歌詞の時間を合わせる部品を入れる」を一度実行してください" if INSTALLED
+                 else "Hamoru Beat フォルダの install-ai-lyrics.bat を一度実行してください")
+FURIGANA_HINT = ("スタートメニューの「Hamoru Beat Tools」→「Hamoru Beat の修復」を一度実行してください" if INSTALLED
+                 else "Hamoru Beat フォルダの install-furigana.bat を一度実行してください")
+
 MAX_DURATION_SEC = 10 * 60  # 1曲あたり最大10分
 SUPPORTED_EXT = {".mp3", ".wav", ".flac", ".m4a", ".ogg", ".aac", ".aiff", ".aif"}
 
@@ -77,7 +84,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "theme": {"mode": "dark", "accent": "sakura"},
     "window": {"mode": "auto", "width": 1440, "height": 900},  # v1.2: 起動時のウィンドウの大きさ（auto / fixed）  # v1.2: dark / light × ice・honey・sakura・mint・coral・lavender
     "translation_model": "claude-haiku-5-5",
-    "auto_match": True,  # v1.3：分離後に曲名で歌詞とジャケットを探す（送るのは曲名・アーティスト名だけ）
+    "auto_match": True,
+    "update_check": True,  # v1.5：起動時に新しい版を調べる（GitHub に問い合わせるだけ）
+    "skip_version": "",  # v1.5：「この版は知らせない」にした版  # v1.3：分離後に曲名で歌詞とジャケットを探す（送るのは曲名・アーティスト名だけ）
     "live": {
         "style": "neon",
         "orientation": "horizontal",

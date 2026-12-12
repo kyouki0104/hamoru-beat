@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import __version__, align, autofill, furigana, library, playlists, lyrics as lrc, match, separation, translate
+from . import __version__, align, autofill, config, furigana, library, playlists, lyrics as lrc, match, separation, translate, updater
 from .config import MODEL_PRESETS, SUPPORTED_EXT, WEB_DIR, ensure_dirs, load_settings, save_settings
 
 app = FastAPI(title="Hamoru Beat", version=__version__)
@@ -76,6 +76,8 @@ def system() -> dict:
         # v1.3：不具合の報告に添える環境（ユーザー名やファイルの場所は含めない）
         "platform": f"{platform.system()} {platform.release()} ({platform.machine()})",
         "python": platform.python_version(),
+        # v1.5：インストーラー版か、自分で入れた開発版か
+        "installed": config.INSTALLED,
     }
 
 
@@ -391,6 +393,43 @@ def get_lyrics(track_id: str, lang: str = "ja") -> dict:
     return _lyrics_payload(track_id, lang)
 
 
+# ---------- 新しい版のお知らせと一括更新（v1.5・DEVLOG #74） ----------
+@app.get("/api/update")
+def update_check(force: bool = False) -> dict:
+    s = load_settings()
+    if not s.get("update_check", True) and not force:
+        return {"disabled": True, "current": __version__}
+    info = updater.check(force=force)
+    info["skipped"] = bool(info["newer"] and info["latest"] == s.get("skip_version"))
+    return info
+
+
+@app.post("/api/update/download")
+def update_download() -> dict:
+    try:
+        return updater.start_download()
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
+
+
+@app.get("/api/update/status")
+def update_status() -> dict:
+    return updater.status()
+
+
+@app.post("/api/update/install")
+def update_install() -> dict:
+    try:
+        updater.install_and_quit()
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
+    import os
+    import threading as _th
+    # インストーラーがファイルを上書きできるよう、返事をしてから少しあとにアプリを閉じる
+    _th.Timer(1.5, lambda: os._exit(0)).start()
+    return {"ok": True}
+
+
 # ---------- 画面のエラーの記録（DEVLOG #70） ----------
 class ClientLog(BaseModel):
     msg: str = ""
@@ -413,7 +452,7 @@ def client_log(body: ClientLog) -> dict:
 
 
 # ---------- ふりがな（v1.4・DEVLOG #68） ----------
-FURIGANA_MISSING = "ふりがなの部品が入っていません。Hamoru Beat フォルダの install-furigana.bat を一度実行してください"
+FURIGANA_MISSING = "ふりがなの部品が入っていません。" + config.FURIGANA_HINT
 
 
 class FuriganaBody(BaseModel):
