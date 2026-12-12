@@ -1,0 +1,79 @@
+# Build the Windows installer (v1.5 / DEVLOG #72).
+# - Push a tag like v1.5.0  -> builds HamoruBeat-Setup-1.5.0.exe and attaches it to that GitHub Release
+# - Push to dev that touches the installer -> builds a test installer (download it from the Actions page, "Artifacts")
+# - "Run workflow" button   -> same as above (the button appears once this file is on main)
+name: installer
+
+on:
+  push:
+    tags: ["v*"]
+    branches: [dev]
+    paths: ["installer/**", "hamoru/bootstrap.py", "requirements.txt", "app.py", ".github/workflows/installer.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  PYTHON_VERSION: "3.11.9"
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version from tag or __init__.py
+        id: ver
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -like "refs/tags/v*") { $v = $env:GITHUB_REF_NAME.TrimStart("v") }
+          else { $v = (Select-String -Path hamoru/__init__.py -Pattern '__version__ = "(.+)"').Matches[0].Groups[1].Value }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Version: $v"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Run tests
+        shell: pwsh
+        run: |
+          # Everything except the heavy separation engine (tests do not need PyTorch)
+          Get-Content requirements.txt | Where-Object { $_ -notmatch '^\s*#' -and $_ -notmatch 'audio-separator|pywebview' -and $_.Trim() } | Set-Content build-req.txt
+          python -m pip install --quiet pytest -r build-req.txt
+          python -m pytest -q
+
+      - name: Embeddable Python + get-pip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force build/python | Out-Null
+          $v = $env:PYTHON_VERSION
+          Invoke-WebRequest "https://www.python.org/ftp/python/$v/python-$v-embed-amd64.zip" -OutFile build/py.zip
+          Expand-Archive build/py.zip -DestinationPath build/python -Force
+          Invoke-WebRequest "https://bootstrap.pypa.io/get-pip.py" -OutFile build/get-pip.py
+          # Let the embedded Python find the app (..) and use site-packages
+          $pth = Get-ChildItem build/python -Filter "python*._pth" | Select-Object -First 1
+          $zip = (Get-ChildItem build/python -Filter "python3*.zip" | Select-Object -First 1).Name
+          Set-Content -Path $pth.FullName -Encoding ascii -Value @($zip, ".", "..", "import site")
+          Get-Content $pth.FullName
+
+      - name: Build installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc "/DAppVersion=${{ steps.ver.outputs.version }}" installer/hamoru.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HamoruBeat-Setup-${{ steps.ver.outputs.version }}
+          path: dist/*.exe
+
+      - name: Attach to the GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.exe
