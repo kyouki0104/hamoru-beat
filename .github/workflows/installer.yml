@@ -63,14 +63,17 @@ jobs:
           build/python/python.exe -m pip install --no-warn-script-location pywebview
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           build/python/python.exe -c "import webview, sys; print('pywebview', webview.__version__ if hasattr(webview, '__version__') else 'ok', sys.version)"
-          # Simplified Chinese for the installer (unofficial translation from the Inno Setup project)
-          Invoke-WebRequest "https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/Unofficial/ChineseSimplified.isl" -OutFile installer/ChineseSimplified.isl
+
 
       - name: Build installer (Inno Setup)
         shell: pwsh
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          # Simplified Chinese: use the one that comes with Inno Setup if it is there, otherwise the Inno Setup project's file
+          $zh = Join-Path (Split-Path $iscc) "Languages\ChineseSimplified.isl"
+          if (Test-Path $zh) { Copy-Item $zh installer/ChineseSimplified.isl }
+          else { Invoke-WebRequest "https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/ChineseSimplified.isl" -OutFile installer/ChineseSimplified.isl }
           & $iscc "/DAppVersion=${{ steps.ver.outputs.version }}" installer/hamoru.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-ChildItem dist
