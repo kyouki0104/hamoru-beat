@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import __version__, align, autofill, library, playlists, lyrics as lrc, match, separation, translate
+from . import __version__, align, autofill, furigana, library, playlists, lyrics as lrc, match, separation, translate
 from .config import MODEL_PRESETS, SUPPORTED_EXT, WEB_DIR, ensure_dirs, load_settings, save_settings
 
 app = FastAPI(title="Hamoru Beat", version=__version__)
@@ -389,6 +389,66 @@ def _lyrics_payload(track_id: str, lang: str) -> dict:
 @app.get("/api/tracks/{track_id}/lyrics")
 def get_lyrics(track_id: str, lang: str = "ja") -> dict:
     return _lyrics_payload(track_id, lang)
+
+
+# ---------- 画面のエラーの記録（DEVLOG #70） ----------
+class ClientLog(BaseModel):
+    msg: str = ""
+    page: str = ""
+
+
+@app.post("/api/client-log")
+def client_log(body: ClientLog) -> dict:
+    from datetime import datetime
+    from .config import LOG_DIR
+    p = LOG_DIR / "client.log"
+    try:
+        if p.exists() and p.stat().st_size > 512_000:
+            p.write_text("", encoding="utf-8")
+        with p.open("a", encoding="utf-8") as f:
+            f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {body.page[:80]} {body.msg[:2000]}\n")
+    except OSError:
+        pass
+    return {"ok": True}
+
+
+# ---------- ふりがな（v1.4・DEVLOG #68） ----------
+FURIGANA_MISSING = "ふりがなの部品が入っていません。Hamoru Beat フォルダの install-furigana.bat を一度実行してください"
+
+
+class FuriganaBody(BaseModel):
+    lines: list[str] = []
+    words: bool = False
+
+
+class FuriganaWords(BaseModel):
+    overrides: dict[str, str] = {}
+
+
+def _track_exists(track_id: str) -> None:
+    try:
+        library.read_meta(track_id)
+    except (FileNotFoundError, ValueError):
+        raise HTTPException(404, "曲が見つかりません")
+
+
+@app.post("/api/tracks/{track_id}/furigana")
+def furigana_lines(track_id: str, body: FuriganaBody) -> dict:
+    _track_exists(track_id)
+    if not furigana.available():
+        raise HTTPException(409, FURIGANA_MISSING)
+    ov = furigana.load_overrides(track_id)
+    lines = [str(x)[:500] for x in body.lines[:400]]
+    out = {"lines": [furigana.ruby(x, ov) for x in lines]}
+    if body.words:
+        out["words"] = furigana.words(lines, ov)
+    return out
+
+
+@app.put("/api/tracks/{track_id}/furigana")
+def furigana_save(track_id: str, body: FuriganaWords) -> dict:
+    _track_exists(track_id)
+    return {"overrides": furigana.save_overrides(track_id, body.overrides)}
 
 
 @app.put("/api/tracks/{track_id}/lyrics")

@@ -24,6 +24,16 @@ const LIVE_STYLES = [
   ]},
 ];
 
+// 画面で起きたエラーを data/logs/client.log に残す（アプリの窓では開発ツールが開けないため・DEVLOG #70）
+const reported = new Set();
+function reportError(where, err) {
+  const msg = `${where}: ${err?.stack || err?.message || err}`.slice(0, 2000);
+  if (reported.has(msg) || reported.size > 30) return; reported.add(msg);
+  fetch("/api/client-log", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ msg, page: location.hash }) }).catch(() => {});
+}
+window.addEventListener("error", e => reportError("error", e.error || e.message));
+window.addEventListener("unhandledrejection", e => reportError("promise", e.reason));
+
 // ---------- API ----------
 async function api(path, opts = {}) {
   const init = { ...opts };
@@ -233,6 +243,7 @@ async function playInPlace(id) {
 }
 function updateNowPlaying() {
   const t = state.track;
+  $("#npTitle").translate = !t;  // 曲名は翻訳しない（v1.4）
   $("#npTitle").textContent = t ? t.title : "曲が選ばれていません";
   $("#npSub").textContent = t ? [t.artist, t.key ? `KEY ${t.key.label}` : "", t.key?.bpm ? `BPM ${Math.round(t.key.bpm)}` : ""].filter(Boolean).join(" ・ ") : "ライブラリから曲を選んでください";
   $("#npCover").style.cssText = t ? coverStyle(t.title) : "";
@@ -300,6 +311,11 @@ document.addEventListener("keydown", e => {
 
 let lastSent = 0, lastLine = -2;
 function tick() {
+  // 途中でエラーが出ても、次の描画を必ず続ける（止まると歌詞のハイライトも止まる・DEVLOG #70）
+  try { tickOnce(); } catch (e) { reportError("tick", e); }
+  requestAnimationFrame(tick);
+}
+function tickOnce() {
   const t = engine.time;
   if (engine.duration) {
     $("#tCur").textContent = mmss(t); $("#tDur").textContent = mmss(engine.duration);
@@ -312,7 +328,6 @@ function tick() {
   fillLine(t, idx);
   const now = performance.now();
   if (now - lastSent > 120) { lastSent = now; live.send({ type: "state", t, playing: engine.playing, line: idx, offset: userOffset() }); }
-  requestAnimationFrame(tick);
 }
 
 // 音程ガイドは v1.2 では、たたんだ状態が初期設定（v1.5 で旋律の表示と採点をつけて作り直す・DEVLOG #29）
@@ -632,6 +647,8 @@ async function viewPlayer(id) {
             <button class="btn sm" id="btnLyrics">${icon("edit")}歌詞を編集</button>
             <button class="btn sm" id="btnMatch">${icon("search")}探す</button>
             <button class="btn sm" id="btnTiming">${icon("sliders")}時間を直す</button>
+            <button class="btn sm" id="btnFuri" aria-pressed="${furiOn()}" title="日本語の歌詞に読みがなを付ける">${icon("note")}ふりがな</button>
+            <button class="btn sm" id="btnFuriEdit" ${furiOn() ? "" : "hidden"} title="特別な読み（運命→さだめ など）を直す">${icon("edit")}読みを直す</button>
           </div>
         </div>
         <div class="ly-side">
@@ -673,6 +690,13 @@ async function viewPlayer(id) {
   $("#btnLyrics").onclick = editLyrics;
   $("#btnMatch").onclick = openMatch;
   $("#btnTiming").onclick = openTimingEditor;
+  $("#btnFuri").onclick = () => {
+    const on = !furiOn();
+    try { localStorage.setItem("hamoru.furigana", on ? "1" : "0"); } catch {}
+    $("#btnFuri").setAttribute("aria-pressed", on); $("#btnFuriEdit").hidden = !on;
+    renderLyrics();
+  };
+  $("#btnFuriEdit").onclick = openReadingEditor;
   const panel = $(".ly-panel");
   panel.ondragover = e => { if ([...(e.dataTransfer?.items || [])].some(i => i.kind === "file")) { e.preventDefault(); panel.classList.add("dropping"); } };
   panel.ondragleave = () => panel.classList.remove("dropping");
@@ -733,9 +757,57 @@ function renderLyrics() {
     $("#addLy").onclick = () => editLyrics(); $("#findLy").onclick = openMatch; $("#webLy").onclick = () => searchLyricsInBrowser();
     $("#alignLy")?.addEventListener("click", () => startAlign(null)); return;
   }
-  box.innerHTML = L.lines.map((l, i) => `<div class="ly" data-i="${i}" data-t="${l.time}"><span class="ts">[${mmss(l.time)}]</span><div class="tx"><div class="o"><span>${esc(l.text) || "♪"}</span></div>${l.translation && l.translation !== l.text ? `<div class="t">${esc(l.translation)}</div>` : ""}</div></div>`).join("");
+  const fr = furiOn() ? furiFor(L) : null;
+  box.classList.toggle("furi", !!fr);
+  box.innerHTML = L.lines.map((l, i) => `<div class="ly" data-i="${i}" data-t="${l.time}"><span class="ts">[${mmss(l.time)}]</span><div class="tx"><div class="o"><span>${fr?.[i] ? rubyHtml(fr[i]) : esc(l.text) || "♪"}</span></div>${l.translation && l.translation !== l.text ? `<div class="t">${esc(l.translation)}</div>` : ""}</div></div>`).join("");
   $$(".ly", box).forEach(el => el.onclick = () => engine.seek(Number(el.dataset.t) - (L.offset || 0) - userOffset() + 0.01));
   lastLine = -2;
+}
+// ---------- ふりがな（v1.4・DEVLOG #68）：漢字に読みを付ける。読みは曲ごとに直せる ----------
+const HAS_KANJI = /[\u3400-\u9fff\uf900-\ufaff々]/;
+const furiOn = () => { try { return localStorage.getItem("hamoru.furigana") === "1"; } catch { return false; } };
+const furiCache = { key: "", lines: null, loading: "" };
+const rubyHtml = segs => segs.map(([s, r]) => r ? `<ruby>${esc(s)}<rt>${esc(r)}</rt></ruby>` : esc(s)).join("");
+const furiKey = L => `${state.track?.id}|${L.lines.map(l => l.text).join("\n")}`;
+function furiFor(L) {
+  if (!L.lines.some(l => HAS_KANJI.test(l.text))) return null;
+  const key = furiKey(L);
+  if (furiCache.key === key) return furiCache.lines;
+  if (furiCache.loading !== key) {
+    furiCache.loading = key;
+    api(`/api/tracks/${state.track.id}/furigana`, { json: { lines: L.lines.map(l => l.text) } })
+      .then(r => { furiCache.key = key; furiCache.lines = r.lines; if (state.lyrics === L) renderLyrics(); })
+      .catch(e => { toast(e.message, true); try { localStorage.setItem("hamoru.furigana", "0"); } catch {} $("#btnFuri")?.setAttribute("aria-pressed", "false"); const b = $("#btnFuriEdit"); if (b) b.hidden = true; })
+      .finally(() => { if (furiCache.loading === key) furiCache.loading = ""; });
+  }
+  return null;
+}
+async function openReadingEditor() {
+  const t = state.track, L = state.lyrics;
+  if (!L?.has_lyrics || !L.lines.length) return toast("先に歌詞を追加してください");
+  let res;
+  try { res = await api(`/api/tracks/${t.id}/furigana`, { json: { lines: L.lines.map(l => l.text), words: true } }); } catch (e) { return toast(e.message, true); }
+  const words = res.words || [];
+  if (!words.length) return toast("この歌詞には漢字がありません");
+  const m = modal(`<h3>${icon("edit")} 読みを直す</h3>
+    <p class="muted small">歌では「運命」を「さだめ」と読むように、ふつうと違う読みをすることがあります。直したい単語の右に読みを入れてください（空欄は自動の読み）。この曲だけに使われます。</p>
+    <div class="rd-list" id="rdList">${words.map((w, i) => `<div class="rd-row"><b translate="no">${esc(w.word)}</b><span class="muted small" translate="no">${esc(w.auto || "—")}</span><input data-w="${i}" value="${esc(w.reading)}" placeholder="${esc(w.auto)}" aria-label="${esc(w.word)} の読み" translate="no"></div>`).join("")}</div>
+    <div class="rd-add"><input id="rdNewW" placeholder="単語（例：本気）" maxlength="40"><input id="rdNewR" placeholder="読み（例：マジ）" maxlength="60"><button class="btn sm" id="rdAdd">${icon("plus")}追加</button></div>
+    <div class="modal-actions"><span class="sp"></span><button class="btn" id="rdCancel">キャンセル</button><button class="btn primary" id="rdSave">保存する</button></div>`, "rd");
+  const extra = {};
+  $("#rdAdd", m).onclick = () => {
+    const w = $("#rdNewW", m).value.trim(), r = $("#rdNewR", m).value.trim();
+    if (!w || !r || !HAS_KANJI.test(w)) return toast("漢字を含む単語と読みを入れてください", true);
+    extra[w] = r; $("#rdNewW", m).value = ""; $("#rdNewR", m).value = "";
+    $("#rdList", m).insertAdjacentHTML("afterbegin", `<div class="rd-row"><b translate="no">${esc(w)}</b><span class="muted small">—</span><input value="${esc(r)}" disabled translate="no"></div>`);
+  };
+  $("#rdCancel", m).onclick = () => m.close();
+  $("#rdSave", m).onclick = async () => {
+    const ov = { ...extra };
+    $$("[data-w]", m).forEach(inp => { const v = inp.value.trim(); if (v) ov[words[Number(inp.dataset.w)].word] = v; });
+    try { await api(`/api/tracks/${t.id}/furigana`, { method: "PUT", json: { overrides: ov } }); } catch (e) { return toast(e.message, true); }
+    furiCache.key = ""; m.close(); renderLyrics(); toast("読みを保存しました");
+  };
 }
 // ---------- 時間を直す（v1.3・DEVLOG #58）：再生しながらタップで合わせる・行ごとに微調整 ----------
 const fmtT = t => { t = Math.max(0, t); const m = Math.floor(t / 60); return `${String(m).padStart(2, "0")}:${(t - m * 60).toFixed(2).padStart(5, "0")}`; };
@@ -1176,7 +1248,8 @@ const ROADMAP = [
     ["done", "v1.3 歌詞とジャケットの取り込み", "曲名・アーティスト完全一致の時間付き歌詞とジャケットを自動で"],
     ["done", "v1.3 AI で歌詞の時間合わせ", "時間のない歌詞を、分離したボーカルに合わせて LRC に"],
     ["done", "v1.3 ライブラリの使い勝手", "歌単・その場で再生・フォルダごとの分離・不具合の報告"],
-    ["plan", "v1.4 表示言語の切り替え・ふりがな", "画面の文字を日本語・中文から。日本語の歌詞に読みがな"],
+    ["done", "v1.4 表示言語の切り替え", "画面の文字を日本語・中文・English から選べる"],
+    ["done", "v1.4 ふりがな", "日本語の歌詞の漢字に読みを表示。歌の読みは曲ごとに直せる"],
     ["plan", "v1.5 かんたんインストール", "インストーラー＋推論環境の自動ダウンロード"],
     ["plan", "v1.6 音程ガイド・採点／録音", "分離したボーカルとマイクの声を比べる。伴奏を流しながら録音"],
     ["plan", "v1.7 パート別のハモリ切り替え・字幕スタイル・背景画像", "区間ごとにハモリを予約。スタイル20種類以上"],
@@ -1186,7 +1259,6 @@ const ROADMAP = [
   { phase: "v2.x ― 第3期", note: "配信ツールとして仕上げる", items: [
     ["plan", "高音質出力", "WASAPI 排他モード、24bit / 192kHz"],
     ["plan", "デスクトップ歌詞・ショートカット", "配信中にキー操作だけでハモリやトラックを切り替え"],
-    ["plan", "UI の英語対応", "日本語・中文に English を追加"],
     ["plan", "スマホで練習", "分離した伴奏と歌詞をスマホに送り、外でも練習"],
   ]},
 ];
@@ -1205,7 +1277,9 @@ async function viewSettings() {
   const s = state.settings, sys = state.system;
   const tabs = { general: "一般", translate: "翻訳", device: "処理環境", about: "このアプリについて" };
   const body = {
-    general: `<section class="box"><h2 class="box-title">${icon("spark")}見た目</h2><p class="box-desc">画面の明るさとアクセント色を選べます。アクセント色は、選択中の項目・主なボタン・オンになっているスイッチなどに使われます。</p>
+    general: `<section class="box"><h2 class="box-title">${icon("lang")}表示言語</h2><p class="box-desc">画面の文字の言語です。歌詞や曲名は翻訳されません。</p>
+      <div class="theme-row"><span class="theme-lab" translate="no">Language / 语言</span><div class="seg" translate="no">${[["ja", "日本語"], ["zh", "中文"], ["en", "English"]].map(([k, n]) => `<button data-uilang="${k}" aria-pressed="${(window.HamoruI18n?.lang || "ja") === k}">${n}</button>`).join("")}</div></div></section>
+      <section class="box"><h2 class="box-title">${icon("spark")}見た目</h2><p class="box-desc">画面の明るさとアクセント色を選べます。アクセント色は、選択中の項目・主なボタン・オンになっているスイッチなどに使われます。</p>
       <div class="theme-row"><span class="theme-lab">明るさ</span><div class="seg"><button data-mode="dark" aria-pressed="${(s.theme?.mode || "dark") === "dark"}">ダーク</button><button data-mode="light" aria-pressed="${s.theme?.mode === "light"}">ライト</button></div></div>
       <div class="theme-row"><span class="theme-lab">アクセント色</span><div class="accents">${ACCENTS.map(([k, name, c]) => `<button class="accent-opt" data-accent="${k}" aria-pressed="${(s.theme?.accent || "sakura") === k}" style="--sw:${c}"><i></i><span>${name}</span></button>`).join("")}</div></div></section>
       <section class="box"><h2 class="box-title">${icon("expand")}起動時のウィンドウの大きさ</h2><p class="box-desc">アプリを開いたときの幅と高さです。使っている途中は自由に変えられますが、その大きさは覚えません。次に起動したときから反映されます。</p>
@@ -1249,6 +1323,7 @@ async function viewSettings() {
     const w = Math.max(1100, Math.min(3840, Number($("#winW").value) || 1440)), h = Math.max(700, Math.min(2160, Number($("#winH").value) || 900));
     await saveWin({ mode: "fixed", width: w, height: h }); toast(`次の起動から ${w} × ${h} で開きます`); viewSettings();
   });
+  $$("[data-uilang]").forEach(b => b.onclick = async () => { const l = b.dataset.uilang; window.HamoruI18n?.setLang(l); await saveSettings({ ui_lang: l }); viewSettings(); toast("表示言語を変更しました"); });
   $$("[data-automatch]").forEach(b => b.onclick = async () => { await saveSettings({ auto_match: b.dataset.automatch === "1" }); viewSettings(); });
   $$("[data-lang]").forEach(b => b.onclick = async () => { await saveSettings({ language: b.dataset.lang }); viewSettings(); toast("訳詞の言語を変更しました"); if (state.track) loadLyrics(); });
   $("#saveKey")?.addEventListener("click", async () => {
@@ -1263,6 +1338,7 @@ async function viewSettings() {
   try { [state.settings, state.system] = await Promise.all([api("/api/settings"), api("/api/system")]); }
   catch { $("#view").innerHTML = `<div class="box empty">サーバーに接続できません。run.py が起動しているか確認してください。</div>`; return; }
   applyTheme(state.settings.theme);
+  if (state.settings.ui_lang && window.HamoruI18n && HamoruI18n.lang !== state.settings.ui_lang) HamoruI18n.setLang(state.settings.ui_lang);
   setupAppWindow();  // pywebviewready が先に来ていた場合
   const d = state.system.devices;
   $("#deviceChip").innerHTML = `<div class="avatar">${icon("chip")}</div><div><b>${d.cuda ? "GPU で処理" : "CPU で処理"}</b><span>${esc(d.cuda ? d.gpu_name || "NVIDIA GPU" : "GPU なし")}</span></div>`;
