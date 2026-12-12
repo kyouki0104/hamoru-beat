@@ -16,29 +16,24 @@
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--frost);
     font-family: "Yu Gothic UI", "Meiryo UI", "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
-  body { display: grid; grid-template-columns: 236px 1fr; overflow: hidden; user-select: none; }
+  body { display: grid; grid-template-columns: 300px 1fr; grid-template-rows: 34px 1fr; overflow: hidden; user-select: none; }
+  /* 上のバー（インストーラーの窓と同じ高さ・色。ここをつかんで動かす） */
+  .tb { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; padding: 0 0 0 14px; background: var(--side); font-size: 12px; color: var(--dim); }
+  .tb .ctl { display: flex; height: 100%; }
+  .tb .ctl button { width: 46px; height: 100%; border: 0; border-radius: 0; background: none; color: var(--mist); font-size: 13px; padding: 0; }
+  .tb .ctl button:hover { background: var(--card-3); }
+  .tb .ctl button.x:hover { background: #c42b1c; color: #fff; }
 
-  /* 左：ブランド */
-  .brand { position: relative; background: var(--side); border-right: 1px solid var(--line); padding: 30px 24px; overflow: hidden; display: flex; flex-direction: column; }
-  .brand::before { content: ""; position: absolute; inset: -40% -60% auto -40%; height: 70%; background: radial-gradient(closest-side, rgba(255,143,191,.28), transparent 70%); filter: blur(6px); }
-  .logo { position: relative; display: flex; align-items: center; gap: 12px; }
-  .logo img { width: 42px; height: 42px; border-radius: 12px; box-shadow: 0 6px 22px rgba(255,143,191,.25); }
-  .logo b { display: block; font-size: 17px; letter-spacing: .01em; }
-  .logo small { color: var(--dim); font-size: 11px; }
-  .wave { position: relative; margin-top: auto; height: 160px; display: flex; align-items: center; gap: 5px; }
-  .wave i { flex: 1; border-radius: 99px; background: linear-gradient(180deg, var(--accent-2), var(--accent)); opacity: .55; animation: bob 1.6s var(--ease) infinite alternate; }
-  body.done .wave i { animation-play-state: paused; opacity: .35; }
-  @keyframes bob { from { transform: scaleY(.35); } to { transform: scaleY(1); } }
-  .brand p { position: relative; margin: 18px 0 0; font-size: 12px; line-height: 1.7; color: var(--dim); }
-
+  /* 左：インストーラーと同じ絵（installer/art.html から作った画像） */
+  .brand { background: #0b0d11 url("assets/setup-art.png") 0 0 / 300px auto no-repeat; }
   /* 右：進み具合 */
-  main { padding: 30px 34px 22px; display: flex; flex-direction: column; min-width: 0; }
-  h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: .01em; }
-  .lead { margin: 8px 0 18px; color: var(--mist); font-size: 13px; line-height: 1.7; }
+  main { padding: 28px 40px 22px; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: auto; }
+  h1 { margin: 0; font-size: 23px; font-weight: 700; letter-spacing: .01em; }
+  .lead { margin: 8px 0 14px; color: var(--mist); font-size: 13px; line-height: 1.7; }
   .steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-  .steps li { display: grid; grid-template-columns: 26px 1fr auto; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; font-size: 14px; color: var(--dim); transition: background .25s, color .25s; }
+  .steps li { display: grid; grid-template-columns: 26px max-content 1fr; align-items: center; gap: 10px; padding: 4px 10px; border-radius: 10px; font-size: 14px; color: var(--dim); transition: background .25s, color .25s; }
   .steps li .dot { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; border: 1.5px solid var(--line-2); font-size: 12px; }
-  .steps li .sub { font-size: 12px; color: var(--dim); }
+  .steps li .sub { font-size: 12px; color: var(--dim); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .steps li.active { background: var(--card); color: var(--frost); }
   .steps li.active .dot { border-color: var(--accent); box-shadow: 0 0 0 4px rgba(255,143,191,.12); }
   .steps li.active .dot::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulse 1s ease-in-out infinite alternate; }
@@ -50,7 +45,7 @@
   .steps li.fail .dot::after { content: "!"; font-weight: 800; }
   @keyframes pulse { from { opacity: .45; } to { opacity: 1; } }
 
-  .dl { margin-top: 14px; padding: 14px 16px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); }
+  .dl { margin-top: 12px; padding: 14px 16px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); }
   .dl-top { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
   .dl-top b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dl-top span { color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -64,26 +59,23 @@
   pre { margin: 8px 0 0; max-height: 96px; overflow: auto; padding: 10px 12px; border-radius: 10px; background: #0b0d11; color: var(--mist);
     font: 11px/1.55 Consolas, "Cascadia Mono", monospace; white-space: pre-wrap; word-break: break-all; user-select: text; }
 
-  .msg { margin-top: 14px; padding: 12px 14px; border-radius: 12px; font-size: 13px; line-height: 1.7; display: none; white-space: pre-line; }
+  .msg { margin-top: 10px; padding: 10px 14px; border-radius: 12px; font-size: 13px; line-height: 1.7; display: none; white-space: pre-line; }
   .msg.ok { display: block; background: rgba(111,216,166,.1); color: #bff0d6; }
   .msg.err { display: block; background: rgba(255,138,138,.1); color: #ffc9c9; }
-  .foot { margin-top: auto; display: flex; justify-content: flex-end; gap: 10px; padding-top: 16px; }
-  button { font: inherit; font-size: 14px; height: 38px; padding: 0 18px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--card-2); color: var(--frost); cursor: pointer; transition: background .2s, transform .1s; }
+  .foot { margin-top: auto; display: flex; justify-content: flex-end; gap: 10px; padding-top: 12px; }
+  button { font: inherit; font-size: 14px; height: 40px; padding: 0 18px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--card-2); color: var(--frost); cursor: pointer; transition: background .2s, transform .1s; }
   button:hover { background: var(--card-3); }
   button:active { transform: scale(.98); }
   button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  button.primary { background: var(--accent); border-color: transparent; color: #2a0f1c; font-weight: 700; }
+  button.primary { background: var(--accent); border-color: transparent; color: #2a0f1c; font-weight: 800; flex: 1; height: 46px; font-size: 15px; }
   button.primary:hover { background: var(--accent-2); }
   [hidden] { display: none !important; }
   @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 </style>
 </head>
 <body>
-  <aside class="brand">
-    <div class="logo"><img src="assets/icon.svg" alt=""><div><b>Hamoru Beat</b><small>by 遊星 YUSEI</small></div></div>
-    <div class="wave" aria-hidden="true"></div>
-    <p data-t="side"></p>
-  </aside>
+  <div class="tb pywebview-drag-region"><span id="tbTitle">Hamoru Beat</span><div class="ctl"><button id="btnMin" aria-label="minimize">—</button><button id="btnX" class="x" aria-label="close">✕</button></div></div>
+  <aside class="brand" aria-hidden="true"></aside>
   <main>
     <h1 id="title"></h1>
     <p class="lead" id="lead"></p>
@@ -104,8 +96,8 @@
 <script>
 const T = {
   ja: {
-    title: "部品を準備しています", titleDone: "準備ができました", leadDone: "すべての部品が入りました。この画面は閉じてもかまいません。", titleFail: "うまくいきませんでした",
-    lead: "インターネットから、音源分離に使う部品をダウンロードしています（NVIDIA GPU の場合 約 2〜3GB）。終わるまでこの画面を閉じないでください。",
+    setupTitle: "セットアップ", title: "部品を準備しています", titleDone: "準備ができました", leadDone: "すべての部品が入りました。この画面は閉じてもかまいません。", titleFail: "うまくいきませんでした",
+    lead: "音源分離に使う部品をダウンロードしています（NVIDIA GPU の場合 約 2〜3GB）。終わるまで閉じないでください。",
     leadUpdate: "新しい版に合わせて部品を確かめています。すでに入っている大きな部品はダウンロードし直しません。",
     side: "曲を入れるだけで、メインの声・ハモリ・伴奏を分けます。処理はすべてこのパソコンの中で行います。",
     check: "パソコンを調べる", pip: "インストールの道具を用意する", torch: "PyTorch（いちばん大きい部品）", deps: "分離エンジン・画面の部品", ai: "AI で歌詞の時間を合わせる部品（約 1GB）",
@@ -116,8 +108,8 @@ const T = {
     confirmClose: "まだ準備の途中です。閉じると Hamoru Beat が動きません（あとで「Hamoru Beat の修復」でやり直せます）。閉じますか？",
   },
   zh: {
-    title: "正在准备组件", titleDone: "准备完成", leadDone: "所有组件都已安装好，可以关闭这个窗口了。", titleFail: "安装没有成功",
-    lead: "正在从网络下载音源分离需要的组件（NVIDIA 显卡约 2～3GB）。完成前请不要关闭这个窗口。",
+    setupTitle: "安装", title: "正在准备组件", titleDone: "准备完成", leadDone: "所有组件都已安装好，可以关闭这个窗口了。", titleFail: "安装没有成功",
+    lead: "正在下载音源分离用的组件（NVIDIA 显卡约 2～3GB），完成前请不要关闭。",
     leadUpdate: "正在按新版本检查组件。已经装好的大组件不会重新下载。",
     side: "放入歌曲，就能分离主唱、和声和伴奏。所有处理都在这台电脑里完成。",
     check: "检查电脑", pip: "准备安装工具", torch: "PyTorch（最大的组件）", deps: "分离引擎和界面组件", ai: "AI 歌词对时间组件（约 1GB）",
@@ -128,8 +120,8 @@ const T = {
     confirmClose: "还没准备完。现在关闭的话 Hamoru Beat 无法运行（之后可以用「Hamoru Beat の修復」重新安装）。确定关闭吗？",
   },
   en: {
-    title: "Setting up components", titleDone: "You're all set", leadDone: "All components are installed. You can close this window.", titleFail: "Setup didn't finish",
-    lead: "Downloading the parts used for source separation (about 2–3 GB with an NVIDIA GPU). Please keep this window open until it finishes.",
+    setupTitle: "Setup", title: "Setting up components", titleDone: "You're all set", leadDone: "All components are installed. You can close this window.", titleFail: "Setup didn't finish",
+    lead: "Downloading the parts for source separation (about 2–3 GB with an NVIDIA GPU). Please keep this window open.",
     leadUpdate: "Checking components for the new version. Large parts you already have won't be downloaded again.",
     side: "Drop in a song to split the lead vocal, harmony and backing. Everything runs on this computer.",
     check: "Check this computer", pip: "Prepare the installer tools", torch: "PyTorch (the largest part)", deps: "Separation engine and app parts", ai: "AI lyric timing parts (about 1 GB)",
@@ -152,7 +144,7 @@ function paintStatic() {
   $("lead").textContent = t(cfg.update ? "leadUpdate" : "lead");
   stepKeys = ["check", "pip", "torch", "deps", ...(cfg.ai ? ["ai"] : [])];
   $("steps").innerHTML = stepKeys.map(k => `<li data-k="${k}"><span class="dot"></span><span>${t(k)}</span><span class="sub"></span></li>`).join("");
-  document.querySelector(".wave").innerHTML = Array.from({ length: 14 }, (_, i) => `<i style="animation-delay:${(i * 0.11) % 1.2}s;height:${30 + (i * 37) % 70}%"></i>`).join("");
+  $("tbTitle").textContent = "Hamoru Beat " + t("setupTitle");
 }
 function li(k) { return document.querySelector(`.steps li[data-k="${k}"]`); }
 function setStep(k) {
@@ -196,14 +188,12 @@ function finish(ev) {
     $("title").textContent = t("titleDone"); $("lead").textContent = t("leadDone");
     $("msg").className = "msg ok"; $("msg").textContent = t("done") + (cfg.aiFailed ? "\n" + t("aiFail") : "");
     $("btnOpen").hidden = false; $("btnRetry").hidden = true; $("btnCopy").hidden = true;
-    $("btnOpen").focus();
     if (cfg.update) setTimeout(() => api("open_app"), 1500);
   } else {
     const act = document.querySelector(".steps li.active"); if (act) act.className = "fail";
     $("title").textContent = t("titleFail");
     $("msg").className = "msg err"; $("msg").textContent = t("fail") + (ev.error ? `\n（${ev.error}）` : "");
     $("btnRetry").hidden = false; $("btnCopy").hidden = false; $("btnOpen").hidden = true;
-    document.querySelector("details").open = true;
   }
 }
 async function api(name, ...a) { return window.pywebview ? window.pywebview.api[name](...a) : mock[name]?.(...a); }
@@ -226,7 +216,8 @@ async function begin() {
 }
 $("btnRetry").onclick = begin;
 $("btnOpen").onclick = () => api("open_app");
-$("btnClose").onclick = () => { if (busy && !confirm(t("confirmClose"))) return; api("close"); };
+$("btnClose").onclick = $("btnX").onclick = () => { if (busy && !confirm(t("confirmClose"))) return; api("close"); };
+$("btnMin").onclick = () => api("minimize");
 $("btnCopy").onclick = async () => { try { await navigator.clipboard.writeText(logLines.join("\n")); $("btnCopy").textContent = t("copied"); } catch {} };
 
 // ブラウザで開いたとき（見た目の確認用）：本物の代わりに流れをまねる
@@ -243,7 +234,7 @@ const mock = (() => {
     start: () => { ev = []; run = true; fin = null; let i = 0; const stop = new URLSearchParams(location.search).get("stop");
       const id = setInterval(() => { if (i < plan.length) ev.push(plan[i++]); else { clearInterval(id); if (!stop) { ev.push({ type: "step", n: 4, total: 4, key: "deps" }); ev.push({ type: "done", ok: new URLSearchParams(location.search).get("fail") ? false : true, error: "pip install torch" }); run = false; fin = true; } } }, 40); return true; },
     poll: s => ({ events: ev.slice(s), next: ev.length, running: run, finished: fin }),
-    open_app: () => {}, close: () => {},
+    open_app: () => {}, close: () => {}, minimize: () => {},
   };
 })();
 

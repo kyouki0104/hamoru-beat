@@ -37,7 +37,7 @@ def test_installer_script_lists_existing_files():
     for name in ("app.py", "run.py", "requirements.txt", "LICENSE", "README.md", "web\\assets\\icon.ico"):
         assert (ROOT / name.replace("\\", "/")).exists(), name
     assert "PrivilegesRequired=lowest" in text and "hamoru.setup_ui" in text
-    for img in ("wizard-large.bmp", "wizard-large-200.bmp", "wizard-small.bmp", "wizard-small-200.bmp"):
+    for img in ("wizard-art.bmp", "wizard-small.bmp", "wizard-small-200.bmp"):
         assert (ROOT / "installer" / img).exists(), img
     assert (ROOT / "web" / "setup.html").exists()
 
@@ -75,3 +75,14 @@ def test_setup_ui_api(monkeypatch):
             break
         time.sleep(0.02)
     assert r["finished"] is True and r["events"][-1]["type"] == "done" and calls == [(True, True)]
+
+
+def test_installer_custom_window_texts_in_all_languages():
+    text = (ROOT / "installer" / "hamoru.iss").read_text(encoding="utf-8-sig")
+    import re
+    keys = {m.group(2) for m in re.finditer(r"^(ja|zh|en)\.(\w+)=", text, re.M)}
+    for k in keys:
+        for lang in ("ja", "zh", "en"):
+            assert re.search(rf"^{lang}\.{k}=", text, re.M), f"{lang}.{k}"
+    for k in re.findall(r"CustomMessage\('(\w+)'\)", text):
+        assert k in keys, k

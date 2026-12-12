@@ -1,0 +1,12 @@
+<!-- インストーラーの左の絵（installer/wizard-art.bmp）の元。600×892（2 倍）で撮って BMP にする（v1.5・DEVLOG #77）。セットアップ画面（web/setup.html）の左側と同じ見た目 -->
+<html><head><meta charset="utf-8"></head><body style="margin:0">
+<div id="art" style="position:relative;width:300px;height:446px;overflow:hidden;background:linear-gradient(165deg,#22192a,#0b0d11 70%);font-family:'Noto Sans CJK JP','Yu Gothic UI',sans-serif;color:#eef1f6">
+  <div style="position:absolute;left:-120px;top:-120px;width:420px;height:360px;background:radial-gradient(closest-side,rgba(255,143,191,.35),transparent 70%)"></div>
+  <img src="../web/assets/icon.svg" style="position:absolute;left:30px;top:34px;width:48px;height:48px;border-radius:13px;box-shadow:0 8px 24px rgba(255,143,191,.3)">
+  <div style="position:absolute;left:90px;top:36px;font-size:20px;font-weight:700">Hamoru Beat</div>
+  <div style="position:absolute;left:90px;top:64px;font-size:11px;color:#7c8594">by 遊星 YUSEI</div>
+  <div id="w" style="position:absolute;left:30px;right:30px;bottom:40px;height:150px;display:flex;align-items:center;gap:6px"></div>
+</div>
+<script>
+const w=document.getElementById('w');[34,58,44,76,52,90,66,100,60,82,48,70].forEach((h,i)=>{const d=document.createElement('i');d.style.cssText=`flex:1;height:${h}%;border-radius:99px;background:linear-gradient(180deg,#ffb3d4,#ff8fbf);opacity:${.4+(i%3)*.18}`;w.append(d)});
+</script></body></html>
