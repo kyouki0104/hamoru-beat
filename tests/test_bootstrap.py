@@ -86,3 +86,8 @@ def test_installer_custom_window_texts_in_all_languages():
             assert re.search(rf"^{lang}\.{k}=", text, re.M), f"{lang}.{k}"
     for k in re.findall(r"CustomMessage\('(\w+)'\)", text):
         assert k in keys, k
+
+
+def test_installer_script_has_single_bom():
+    raw = (ROOT / "installer" / "hamoru.iss").read_bytes()
+    assert raw.startswith(b"\xef\xbb\xbf") and not raw[3:].startswith(b"\xef\xbb\xbf")  # BOM が 2 重だと Inno Setup が 1 行目を読めない

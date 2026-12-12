@@ -1,4 +1,4 @@
-﻿﻿; Hamoru Beat installer (v1.5 / DEVLOG #72, #74, #75, #77)
+﻿; Hamoru Beat installer (v1.5 / DEVLOG #72, #74, #75, #77)
 ; Build: ISCC installer\hamoru.iss /DAppVersion=1.5.0   (GitHub Actions does this: .github/workflows/installer.yml)
 ; Before building, the workflow prepares:
 ;   build\python\        embeddable Python with pip and pywebview already inside (for the setup window)
