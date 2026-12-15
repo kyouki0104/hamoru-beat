@@ -37,7 +37,7 @@
 ## リリースの流れ
 1. `hamoru/__init__.py` の版・`tests/test_api.py` の版・ROADMAP・README・アプリ内のロードマップ（app.js の配列）・`docs/releases/vX.Y.Z.md` をそろえる。
 2. dev で commit → push → main にマージ → push → `git tag vX.Y.Z` → `git push origin vX.Y.Z`。
-3. GitHub Actions が安装包を作って Release に付ける（題名と本文は付けない）。**Release の題名（例：「v1.6.0 — 高音質の再生・出力先の選択」）と本文（`docs/releases/vX.Y.Z.md` の中身）は、作者が GitHub の Release の編集画面で入れる。**
+3. GitHub Actions が安装包を作って Release に付け、**題名と本文も自動で入れる**（v1.6.1 から・DEVLOG #83）。本文は `docs/releases/vX.Y.Z.md` の中身、題名はその中の `- **題名**：vX.Y.Z — …` の行。この行がないとテスト（test_release.py）が落ちる。
 
 ## いまの状態（2026-12-15）
 - **v1.6.0 リリース済み**（2026-12-16・高音質の再生・出力先の選択。DEVLOG #80・#82）。
