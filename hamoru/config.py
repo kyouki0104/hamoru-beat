@@ -85,6 +85,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "window": {"mode": "auto", "width": 1440, "height": 900},  # v1.2: 起動時のウィンドウの大きさ（auto / fixed）  # v1.2: dark / light × ice・honey・sakura・mint・coral・lavender
     "translation_model": "claude-haiku-5-5",
     "auto_match": True,
+    # v1.6：再生の出力先（DEVLOG #80）。device が "" なら Windows の既定。exclusive は WASAPI の排他モード
+    "audio": {"device": "", "exclusive": False},
     "update_check": True,  # v1.5：起動時に新しい版を調べる（GitHub に問い合わせるだけ）
     "skip_version": "",  # v1.5：「この版は知らせない」にした版  # v1.3：分離後に曲名で歌詞とジャケットを探す（送るのは曲名・アーティスト名だけ）
     "live": {
