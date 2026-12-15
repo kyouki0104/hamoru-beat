@@ -83,8 +83,26 @@ jobs:
           name: HamoruBeat-Setup-${{ steps.ver.outputs.version }}
           path: dist/*.exe
 
+      # Title and notes come from docs/releases/vX.Y.Z.md (DEVLOG #83).
+      # The title is the line "- **題名**：..." in that file; without it, the tag name is used.
+      - name: Read release title and notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $f = "docs/releases/${{ github.ref_name }}.md"
+          $title = "${{ github.ref_name }}"
+          if (Test-Path $f) {
+            $m = Select-String -Path $f -Pattern '^- \*\*題名\*\*：(.+)$' -Encoding utf8 | Select-Object -First 1
+            if ($m) { $title = $m.Matches[0].Groups[1].Value.Trim() }
+          } else {
+            Set-Content -Path $f -Value "" -Encoding utf8
+          }
+          "RELEASE_TITLE=$title" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
       - name: Attach to the GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: dist/*.exe
+          name: ${{ env.RELEASE_TITLE }}
+          body_path: docs/releases/${{ github.ref_name }}.md
