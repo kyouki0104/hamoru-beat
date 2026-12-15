@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import __version__, align, autofill, config, furigana, library, playlists, lyrics as lrc, match, separation, translate, updater
+from . import __version__, align, player, autofill, config, furigana, library, playlists, lyrics as lrc, match, separation, translate, updater
 from .config import MODEL_PRESETS, SUPPORTED_EXT, WEB_DIR, ensure_dirs, load_settings, save_settings
 
 app = FastAPI(title="Hamoru Beat", version=__version__)
@@ -44,6 +44,7 @@ async def _no_stale_ui(request, call_next):
 @app.on_event("shutdown")
 def _shutdown() -> None:
     separation.stop_worker()  # 常駐している分離ワーカーを止めて GPU メモリを返す（v1.1）
+    player.engine.close()  # v1.6：排他で使っていた出力先を返す
 
 
 # ---------- ページ ----------
@@ -55,6 +56,89 @@ def index() -> FileResponse:
 @app.get("/live")
 def live_page() -> FileResponse:
     return FileResponse(WEB_DIR / "live.html")
+
+
+# ---------- v1.6：Python 側の再生（高音質・出力先を選べる・DEVLOG #80） ----------
+class PlayerLoad(BaseModel):
+    track_id: str
+    levels: dict[str, float] = {}
+    muted: dict[str, bool] = {}
+
+
+class PlayerCmd(BaseModel):
+    action: str  # play / pause / seek / stem / master / unload
+    time: float | None = None
+    stem: str | None = None
+    level: float | None = None
+    muted: bool | None = None
+    value: float | None = None
+
+
+def _player_want() -> None:
+    if not player.engine.stream_open():
+        a = load_settings().get("audio") or {}
+        player.engine.want = {"device": a.get("device", ""), "exclusive": bool(a.get("exclusive"))}
+
+
+@app.get("/api/player")
+def player_state() -> dict:
+    return player.engine.status()
+
+
+@app.post("/api/player/load")
+def player_load(body: PlayerLoad) -> dict:
+    if not player.available():
+        raise HTTPException(503, "sounddevice が入っていません")
+    try:
+        meta = library.read_meta(body.track_id)
+        paths = {s: library.stem_path(body.track_id, s) for s in meta.get("stems", [])}
+    except (ValueError, OSError):
+        raise HTTPException(404, "曲が見つかりません")
+    paths = {s: p for s, p in paths.items() if p.exists()}
+    if not paths:
+        raise HTTPException(404, "このトラックはまだありません")
+    _player_want()
+    return player.engine.load(body.track_id, paths, body.levels, body.muted)
+
+
+@app.post("/api/player/cmd")
+def player_cmd(body: PlayerCmd) -> dict:
+    e = player.engine
+    if body.action == "play":
+        _player_want()
+        return e.play()
+    if body.action == "pause":
+        return e.pause()
+    if body.action == "seek" and body.time is not None:
+        return e.seek(body.time)
+    if body.action == "stem" and body.stem in library.STEM_NAMES:
+        e.set_stem(body.stem, body.level, body.muted)
+    elif body.action == "master" and body.value is not None:
+        e.set_master(body.value)
+    elif body.action == "unload":
+        e.unload()
+    else:
+        raise HTTPException(400, "unknown action")
+    return e.status()
+
+
+@app.get("/api/audio/devices")
+def audio_devices(refresh: bool = False) -> dict:
+    return {"available": player.available(), "devices": player.list_devices(refresh),
+            "audio": load_settings().get("audio") or {}, "status": player.engine.status()["output"],
+            "error": player.engine.error}
+
+
+class AudioOut(BaseModel):
+    device: str = ""
+    exclusive: bool = False
+
+
+@app.post("/api/audio/output")
+def audio_output(body: AudioOut) -> dict:
+    save_settings({"audio": {"device": body.device, "exclusive": body.exclusive}})
+    st = player.engine.configure(body.device, body.exclusive)
+    return {"status": st["output"], "error": player.engine.error}
 
 
 # ---------- システム・設定 ----------

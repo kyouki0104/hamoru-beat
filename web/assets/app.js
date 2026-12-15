@@ -208,7 +208,62 @@ class Engine {
     return Math.min(1, p * 1.15);
   }
 }
-const engine = new Engine();
+let engine = new Engine();
+
+// v1.6：Python 側で再生するエンジン（高音質・出力先を選べる・DEVLOG #80）。Engine と同じ使い方。
+// 音は Python（sounddevice）が出し、画面は位置を問い合わせて、その間を自分の時計でなめらかにつなぐ。
+class NativeEngine {
+  constructor() {
+    this.buffers = {}; this.playing = false; this.duration = 0;
+    this.levels = { lead: 1, backing: 1, inst: 0.85 }; this.muted = {};
+    this.peaks = {}; this.pos = 0; this.at = performance.now(); this.loadNo = 0;
+    this.q = Promise.resolve();
+    this.poll();
+  }
+  get time() { return this.playing ? Math.min(this.duration, this.pos + (performance.now() - this.at) / 1000) : this.pos; }
+  setPos(t) { this.pos = Math.max(0, Math.min(t, this.duration || t)); this.at = performance.now(); }
+  cmd(json) {
+    this.busy = (this.busy || 0) + 1;  // 操作の返事が来るまで、問い合わせの結果で上書きしない
+    this.q = this.q.then(() => api("/api/player/cmd", { json })).then(st => { this.busy--; if (st && !this.busy) this.sync(st, 0); })
+      .catch(e => { this.busy--; toast("再生の操作に失敗しました: " + e.message, true); });
+  }
+  sync(st, rtt) {
+    if (st.track_id && !this.buffers[st.stems?.[0]]) return;  // 別の曲を読み込み中
+    this.peaks = st.levels || {};
+    const was = this.playing;
+    this.playing = !!st.playing;
+    const est = st.time + (st.playing ? rtt / 2000 : 0), diff = est - this.time;
+    if (!this.playing || Math.abs(diff) > 0.15) this.setPos(est);
+    else this.pos += diff * 0.3;  // 少しずつ合わせて、歌詞がガクッと動かないように
+    if (was !== this.playing) onEngineChange();
+  }
+  async poll() {
+    const t0 = performance.now();
+    try { if (Object.keys(this.buffers).length && !this.busy) { const st = await api("/api/player"); if (!this.busy) this.sync(st, performance.now() - t0); } } catch {}
+    setTimeout(() => this.poll(), this.playing ? 100 : 400);
+  }
+  async load(track) {
+    const no = ++this.loadNo;
+    this.playing = false; this.buffers = {}; this.muted = {};
+    const st = await api("/api/player/load", { json: { track_id: track.id, levels: this.levels, muted: {} } });
+    if (no !== this.loadNo) return;  // あとから別の曲が選ばれた
+    this.buffers = Object.fromEntries(st.stems.map(s => [s, true]));
+    this.duration = st.duration; this.setPos(0);
+    if (st.error) toast(st.error);
+  }
+  play() { if (!Object.keys(this.buffers).length) return; if (this.time >= this.duration - 0.05) this.setPos(0); this.setPos(this.time); this.playing = true; this.cmd({ action: "play" }); }
+  stop(reset = false) {
+    this.setPos(reset ? 0 : this.time); this.playing = false;
+    if (reset) { this.loadNo++; this.buffers = {}; this.duration = 0; this.cmd({ action: "unload" }); }
+    else this.cmd({ action: "pause" });
+  }
+  toggle() { this.playing ? this.stop() : this.play(); }
+  seek(t) { this.setPos(Math.max(0, Math.min(t, this.duration))); this.cmd({ action: "seek", time: this.pos }); }
+  setLevel(s, v) { this.levels[s] = v; this.cmd({ action: "stem", stem: s, level: v }); }
+  setMuted(s, m) { this.muted[s] = m; this.cmd({ action: "stem", stem: s, muted: m }); }
+  setMaster(v) { this.cmd({ action: "master", value: v }); }
+  level(s) { return this.playing ? Math.min(1, (this.peaks[s] || 0) * 1.15) : 0; }
+}
 
 // ---------- 下部プレーヤー ----------
 function onEngineChange() {
@@ -1296,7 +1351,9 @@ async function viewSettings() {
     translate: `<section class="box"><h2 class="box-title">${icon("spark")}自動翻訳（Claude API）</h2><p class="box-desc">API キーはこのパソコンの data/settings.json にだけ保存されます。翻訳するときだけ、歌詞の文字が Anthropic の API に送られます。キーがなくても、訳詞の手入力は使えます。</p>
       <div class="theme-row"><span class="theme-lab">API キー</span><div class="key-row"><input type="password" id="apiKey" placeholder="${s.has_api_key ? "保存済み（変更する場合のみ入力）" : "sk-ant-…"}" autocomplete="off"><button class="btn primary" id="saveKey">保存</button>${s.has_api_key ? `<button class="btn ghost" id="delKey">削除</button>` : ""}</div></div>
       <div class="theme-row"><span class="theme-lab">状態</span><span>${sys?.translation_ready ? `<span class="tag ok">使えます</span>` : `<span class="tag">未設定</span>`}</span></div></section>`,
-    device: `<section class="box"><h2 class="box-title">${icon("chip")}処理環境</h2>
+    device: `<section class="box"><h2 class="box-title">${icon("vol")}音声の出力</h2><p class="box-desc">伴奏を鳴らす出力先です。配信に伴奏を乗せたいときは声卡の伴奏用の出力、自分の耳だけで聞きたいときは監聴用の出力を選びます。排他モードは Windows のミキサーを通さず、音をそのまま声卡へ送ります（ほかのアプリの音はその出力から出なくなります）。</p>
+      <div id="audioOut"><div class="muted small">読み込み中…</div></div></section>
+      <section class="box"><h2 class="box-title">${icon("chip")}処理環境</h2>
       <div class="srow"><span>GPU</span><span class="muted">${sys?.devices?.cuda ? esc(sys.devices.gpu_name || "NVIDIA GPU") : "見つかりません（CPU で処理）"}</span></div>
       <div class="srow"><span>保存先</span><span class="muted">Hamoru Beat ／ data</span></div>
       <div class="srow"><span>入れ方</span><span class="muted">${sys?.installed ? "インストーラー版" : "開発版（Python を自分で用意）"}</span></div>
@@ -1328,6 +1385,7 @@ async function viewSettings() {
     const w = Math.max(1100, Math.min(3840, Number($("#winW").value) || 1440)), h = Math.max(700, Math.min(2160, Number($("#winH").value) || 900));
     await saveWin({ mode: "fixed", width: w, height: h }); toast(`次の起動から ${w} × ${h} で開きます`); viewSettings();
   });
+  if ($("#audioOut")) renderAudioOut();
   $$("[data-updcheck]").forEach(b => b.onclick = async () => { await saveSettings({ update_check: b.dataset.updcheck === "1" }); viewSettings(); });
   if ($("#updNow")) $("#updNow").onclick = async () => {
     await saveSettings({ skip_version: "" });
@@ -1343,6 +1401,29 @@ async function viewSettings() {
     await saveSettings({ anthropic_api_key: v }); state.system = await api("/api/system"); toast("API キーを保存しました"); viewSettings();
   });
   $("#delKey")?.addEventListener("click", async () => { await saveSettings({ anthropic_api_key: "" }); state.system = await api("/api/system"); toast("API キーを削除しました"); viewSettings(); });
+}
+
+// v1.6：音声の出力先と排他モード（DEVLOG #80）
+async function renderAudioOut(refresh = false) {
+  const box = $("#audioOut"); if (!box) return;
+  let d; try { d = await api(`/api/audio/devices${refresh ? "?refresh=1" : ""}`); } catch (e) { box.innerHTML = `<div class="muted small">${esc(e.message)}</div>`; return; }
+  if (!d.available) { box.innerHTML = `<div class="muted small">高音質の再生に必要な部品（sounddevice）が入っていません。今は Windows の既定の出力で再生しています。</div>`; return; }
+  const a = d.audio || {}, st = d.status || {}, def = d.devices.find(x => x.default);
+  box.innerHTML = `<div class="theme-row"><span class="theme-lab">出力先</span><div class="key-row"><select id="audDev" aria-label="出力先">
+      <option value="">Windows の既定${def ? `（${esc(def.name)}）` : ""}</option>
+      ${d.devices.map(x => `<option value="${esc(x.name)}" ${a.device === x.name ? "selected" : ""} translate="no">${esc(x.name)}</option>`).join("")}</select>
+      <button class="btn sm" id="audRefresh">${icon("refresh")}一覧を更新</button></div></div>
+    <div class="theme-row"><span class="theme-lab">モード</span><div class="seg"><button data-excl="0" aria-pressed="${!a.exclusive}">共有（ほかのアプリと一緒に鳴る）</button><button data-excl="1" aria-pressed="${!!a.exclusive}">排他（高音質）</button></div></div>
+    <div class="theme-row"><span class="theme-lab">いまの状態</span><span class="muted">${st.open ? `<span translate="no">${esc(st.device)} ・ </span><span>${st.mode === "exclusive" ? "排他" : "共有"}</span><span translate="no"> ・ ${st.samplerate / 1000} kHz ・ </span><span>遅延 ${st.latency_ms} ms</span>` : "まだ開いていません（曲を再生すると開きます）"}</span></div>
+    ${d.error ? `<div class="theme-row"><span class="theme-lab"></span><span class="tag">${esc(d.error)}</span></div>` : ""}`;
+  const save = async patch => {
+    try { const r = await api("/api/audio/output", { json: { device: a.device || "", exclusive: !!a.exclusive, ...patch } }); if (r.error) toast(r.error, true); else toast("出力先を変更しました"); }
+    catch (e) { toast(e.message, true); }
+    renderAudioOut();
+  };
+  $("#audDev").onchange = e => save({ device: e.target.value });
+  $$("[data-excl]").forEach(b => b.onclick = () => save({ exclusive: b.dataset.excl === "1" }));
+  $("#audRefresh").onclick = () => renderAudioOut(true);
 }
 
 // ---------- 新しい版のお知らせと一括更新（v1.5・DEVLOG #74） ----------
@@ -1409,6 +1490,8 @@ async function startUpdate() {
   setupAppWindow();  // pywebviewready が先に来ていた場合
   const d = state.system.devices;
   $("#deviceChip").innerHTML = `<div class="avatar">${icon("chip")}</div><div><b>${d.cuda ? "GPU で処理" : "CPU で処理"}</b><span>${esc(d.cuda ? d.gpu_name || "NVIDIA GPU" : "GPU なし")}</span></div>`;
+  // v1.6：sounddevice があれば Python 側で再生する。なければ今までどおり Web Audio（DEVLOG #80）
+  try { if ((await api("/api/player")).available) engine = new NativeEngine(); } catch {}
   live.connect(); engine.setMaster(0.85);
   await refreshTracks(); await route();
   requestAnimationFrame(tick);
