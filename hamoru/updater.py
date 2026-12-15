@@ -43,8 +43,9 @@ def parse_version(v: str) -> tuple[int, ...]:
     return tuple(int(x) for x in m.groups()) if m else (0, 0, 0)
 
 
-def is_newer(latest: str, current: str = __version__) -> bool:
-    return parse_version(latest) > parse_version(current)
+def is_newer(latest: str, current: str | None = None) -> bool:
+    # 既定値は呼んだときの版（定義したときに固定すると、テストで版を差し替えても効かない）
+    return parse_version(latest) > parse_version(current or __version__)
 
 
 def _read_cache() -> dict:

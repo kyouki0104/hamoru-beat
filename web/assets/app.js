@@ -714,7 +714,7 @@ async function viewPlayer(id) {
         <div class="ly-scroll" id="lyrics" style="--lyfs:${fs}px;${color ? `--lycolor:${color}` : ""}"></div>
       </section>
       <div class="pitch${pitchOpen() ? " open" : ""}">
-        <button class="pitch-toggle" id="pitchToggle" aria-expanded="${pitchOpen()}">${icon("harm")}<span>音程ガイド</span><small>旋律の表示と採点は v1.5 で追加予定</small>${icon("chev")}</button>
+        <button class="pitch-toggle" id="pitchToggle" aria-expanded="${pitchOpen()}">${icon("harm")}<span>音程ガイド</span><small>旋律の表示と採点は v1.7 で追加予定</small>${icon("chev")}</button>
         <div class="pitch-body"><canvas id="pitchCanvas" aria-hidden="true"></canvas></div>
       </div>
     </div>`;
@@ -1307,9 +1307,10 @@ const ROADMAP = [
     ["done", "v1.4 ふりがな", "日本語の歌詞の漢字に読みを表示。歌の読みは曲ごとに直せる"],
     ["done", "v1.5 かんたんインストール", "インストーラーを開くだけ。部品は GPU に合わせて自動でダウンロード"],
     ["done", "v1.5 一括更新", "新しい版が出たらお知らせ。押すだけで更新"],
-    ["plan", "v1.6 音程ガイド・採点／録音", "分離したボーカルとマイクの声を比べる。伴奏を流しながら録音"],
-    ["plan", "v1.7 パート別のハモリ切り替え・字幕スタイル・背景画像", "区間ごとにハモリを予約。スタイル20種類以上"],
-    ["plan", "v1.8 スマホをリモコンに", "QR コードを読むだけで、配信中にスマホから操作"],
+    ["done", "v1.6 高音質の再生", "出力先を選べて、排他モードなら Windows のミキサーを通さない"],
+    ["plan", "v1.7 音程ガイド・採点／録音", "分離したボーカルとマイクの声を比べる。伴奏を流しながら録音"],
+    ["plan", "v1.8 パート別のハモリ切り替え・字幕スタイル・背景画像", "区間ごとにハモリを予約。スタイル20種類以上"],
+    ["plan", "v1.9 スマホをリモコンに", "QR コードを読むだけで、配信中にスマホから操作"],
     ["plan", "OBS での通しテスト", "v1.x の最後に、配信の流れで配信用歌詞を確かめる"],
   ]},
   { phase: "v2.x ― 第3期", note: "配信ツールとして仕上げる", items: [
