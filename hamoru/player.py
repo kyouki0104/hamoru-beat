@@ -76,8 +76,54 @@ def list_devices(refresh: bool = False) -> list[dict]:
         d = sd.query_devices(i)
         if d["max_output_channels"] > 0:
             out.append({"name": d["name"], "default": i == ha["default_output_device"],
-                        "samplerate": int(d["default_samplerate"])})
+                        "samplerate": int(d["default_samplerate"]), "exclusive_allowed": exclusive_allowed(d["name"])})
     return out
+
+
+# Windows のサウンド設定「アプリケーションによりこのデバイスを排他的に制御できるようにする」（DEVLOG #84）。
+# 機器の名前や言語に関係なく、Windows が出力先ごとに持っている値を読む（読むだけ・管理者の権限はいらない）。
+_MM = r"SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render"
+_P_NAME = "{a45c254e-df1c-4efd-8020-67d146a850e0},2"
+_P_IFACE = "{b3f8fa53-0004-438e-9003-51a46e139bfc},6"
+_P_EXCL = "{b3f8fa53-0004-438e-9003-51a46e139bfc},3"
+
+
+def exclusive_allowed(device_name: str) -> bool | None:
+    """True / False。わからないときは None。PortAudio の名前は「出力の名前 (機器の名前)」。"""
+    try:
+        import winreg
+    except ImportError:
+        return None
+    try:
+        root = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, _MM)
+    except OSError:
+        return None
+    i = 0
+    while True:
+        try:
+            sub = winreg.EnumKey(root, i)
+        except OSError:
+            return None
+        i += 1
+        try:
+            if winreg.QueryValueEx(winreg.OpenKey(root, sub), "DeviceState")[0] != 1:
+                continue  # 今は使っていない（抜いた・無効な）機器。同じ名前が残っていることがある
+            props = winreg.OpenKey(root, sub + r"\Properties")
+            name = winreg.QueryValueEx(props, _P_NAME)[0]
+            iface = winreg.QueryValueEx(props, _P_IFACE)[0]
+        except OSError:
+            continue
+        if device_name not in (f"{name} ({iface})", name):
+            continue
+        try:
+            return bool(winreg.QueryValueEx(props, _P_EXCL)[0])
+        except OSError:
+            return True  # 値がない＝Windows の初期設定（許可）
+
+
+EXCL_OFF_HINT = ("Windows の設定で、この出力の排他モードが許可されていません。"
+                 "「サウンド」の設定（Win＋R で mmsys.cpl）→「再生」でこの出力を右クリック →「プロパティ」→「詳細」で、"
+                 "「アプリケーションによりこのデバイスを排他的に制御できるようにする」にチェックを入れてください")
 
 
 def _device_index(name: str) -> int | None:
@@ -179,7 +225,12 @@ class Engine:
                     self._reload_locked(sec)
                 self.sr = new_sr
                 self.stream, self.mode, self.device_name = st, mode, info["name"]
-                self.error = "" if (mode == "exclusive") == self.want["exclusive"] else "排他モードで開けなかったため、共有モードで再生しています"
+                if (mode == "exclusive") == self.want["exclusive"]:
+                    self.error = ""
+                elif exclusive_allowed(info["name"]) is False:
+                    self.error = EXCL_OFF_HINT
+                else:
+                    self.error = "排他モードで開けなかったため、共有モードで再生しています"
             return
         self.error = f"出力先を開けませんでした: {last[:120]}"
 

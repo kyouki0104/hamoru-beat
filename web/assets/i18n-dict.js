@@ -668,4 +668,5 @@ window.HAMORU_DICT = {
   "排他モードで開けなかったため、共有モードで再生しています": ["无法以独占模式打开，正在以共享模式播放", "Couldn't open in exclusive mode; playing in shared mode"],
   "出力先が止まったため、開き直しました": ["输出设备停止了，已重新打开", "The output stopped and was reopened"],
   "出力先を開けませんでした: {0}": ["无法打开输出设备：{0}", "Couldn't open the output: {0}"],
+  "Windows の設定で、この出力の排他モードが許可されていません。「サウンド」の設定（Win＋R で mmsys.cpl）→「再生」でこの出力を右クリック →「プロパティ」→「詳細」で、「アプリケーションによりこのデバイスを排他的に制御できるようにする」にチェックを入れてください": ["Windows 设置里没有允许这个输出使用独占模式。打开“声音”设置（Win＋R 输入 mmsys.cpl）→“播放”里右键这个输出 →“属性”→“高级”，勾选“允许应用程序独占控制该设备”。", "Windows doesn't allow exclusive mode for this output. Open Sound settings (Win+R, mmsys.cpl) → Playback → right-click this output → Properties → Advanced, and check \"Allow applications to take exclusive control of this device\"."],
 };

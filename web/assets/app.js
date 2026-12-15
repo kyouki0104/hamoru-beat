@@ -1416,7 +1416,8 @@ async function renderAudioOut(refresh = false) {
       <button class="btn sm" id="audRefresh">${icon("refresh")}一覧を更新</button></div></div>
     <div class="theme-row"><span class="theme-lab">モード</span><div class="seg"><button data-excl="0" aria-pressed="${!a.exclusive}">共有（ほかのアプリと一緒に鳴る）</button><button data-excl="1" aria-pressed="${!!a.exclusive}">排他（高音質）</button></div></div>
     <div class="theme-row"><span class="theme-lab">いまの状態</span><span class="muted">${st.open ? `<span translate="no">${esc(st.device)} ・ </span><span>${st.mode === "exclusive" ? "排他" : "共有"}</span><span translate="no"> ・ ${st.samplerate / 1000} kHz ・ </span><span>遅延 ${st.latency_ms} ms</span>` : "まだ開いていません（曲を再生すると開きます）"}</span></div>
-    ${d.error ? `<div class="theme-row"><span class="theme-lab"></span><span class="tag">${esc(d.error)}</span></div>` : ""}`;
+    ${d.error ? `<div class="theme-row"><span class="theme-lab"></span><span class="tag">${esc(d.error)}</span></div>` : ""}
+    ${a.exclusive && !d.error && (d.devices.find(x => x.name === (a.device || def?.name)) || {}).exclusive_allowed === false ? `<div class="theme-row"><span class="theme-lab"></span><span class="tag">Windows の設定で、この出力の排他モードが許可されていません。「サウンド」の設定（Win＋R で mmsys.cpl）→「再生」でこの出力を右クリック →「プロパティ」→「詳細」で、「アプリケーションによりこのデバイスを排他的に制御できるようにする」にチェックを入れてください</span></div>` : ""}`;
   const save = async patch => {
     try { const r = await api("/api/audio/output", { json: { device: a.device || "", exclusive: !!a.exclusive, ...patch } }); if (r.error) toast(r.error, true); else toast("出力先を変更しました"); }
     catch (e) { toast(e.message, true); }
