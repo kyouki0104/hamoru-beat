@@ -5,6 +5,7 @@
 - 出力先を選べる（例：声卡伴奏＝配信に乗る／声卡监听＝自分の耳だけ）
 - 排他モード（Windows のミキサーを通さない）。開けないときは共有モードに自動で戻す
 - 再生・一時停止・移動・切り替えは短いフェードで「プツッ」という音を防ぐ
+- 排他モードでは、止めて数秒たつと出力先を放す（ほかのアプリが鳴らせるように。DEVLOG #87）
 - 曲の読み込みは番号付きで、あとから選んだ曲が必ず勝つ（2 曲が混ざらない）
 sounddevice がないときは available=False を返し、画面は今までの Web Audio で再生する。
 """
@@ -24,6 +25,7 @@ except Exception:  # noqa: BLE001
     sd = None
 
 FADE_SEC = 0.012
+IDLE_RELEASE_SEC = 5.0  # 排他で止めてから、出力先を放すまで
 DEFAULT_LEVELS = {"lead": 1.0, "backing": 1.0, "inst": 0.85}
 
 
@@ -156,6 +158,10 @@ def _read_stem(path: Path, sr: int) -> np.ndarray:
 class Engine:
     def __init__(self) -> None:
         self.lock = threading.RLock()
+        # 出力先の開け閉め用。取る順番は必ず io → lock（音を作る側は lock だけ）
+        self.io = threading.RLock()
+        self._idle_at: float | None = None
+        self._watching = False
         self.stream = None
         self.sr = 48000
         self.mode = ""  # "exclusive" / "shared"
@@ -186,13 +192,45 @@ class Engine:
     def configure(self, device: str = "", exclusive: bool = False) -> dict:
         with self.lock:
             self.want = {"device": device or "", "exclusive": bool(exclusive)}
+        with self.io:
             was = self.stream is not None
-        self.close()
-        if was or self.stems:
-            self.open()
+            self.close()
+            if was or self.stems:
+                self.open()
         return self.status()
 
     def open(self) -> None:
+        with self.io:
+            self._open()
+            if self.stream is not None and not self._watching:
+                self._watching = True
+                threading.Thread(target=self._watch, daemon=True, name="hamoru-player-idle").start()
+
+    def _watch(self) -> None:
+        while True:
+            time.sleep(1.0)
+            try:
+                self.release_if_idle(time.monotonic())
+            except Exception:  # noqa: BLE001
+                pass
+
+    def release_if_idle(self, now: float) -> bool:
+        """排他を選んでいるとき、止めて IDLE_RELEASE_SEC たったら出力先を放す。次の再生で開き直す。"""
+        with self.io:
+            with self.lock:
+                busy = self.playing or self.fade > 0.0 or self.pending_seek is not None
+                if self.stream is None or not self.want["exclusive"] or busy:
+                    self._idle_at = None
+                    return False
+                if self._idle_at is None:
+                    self._idle_at = now
+                if now - self._idle_at < IDLE_RELEASE_SEC:
+                    return False
+                self._idle_at = None
+            self.close()
+            return True
+
+    def _open(self) -> None:
         if sd is None or self.stream is not None:
             return
         _com_init()
@@ -235,21 +273,26 @@ class Engine:
         self.error = f"出力先を開けませんでした: {last[:120]}"
 
     def close(self) -> None:
-        st = self.stream
-        self.stream = None
-        if st is not None:
-            try:
-                st.stop()
-                st.close()
-            except Exception:  # noqa: BLE001
-                pass
+        with self.io:
+            st = self.stream
+            self.stream = None
+            if st is not None:
+                try:
+                    st.stop()
+                except Exception:  # noqa: BLE001
+                    pass
+                try:  # 止めるのに失敗しても、必ず放す
+                    st.close()
+                except Exception:  # noqa: BLE001
+                    pass
 
     def _ensure_stream(self) -> None:
-        if self.stream is not None and not self.stream.active:  # 機器が抜けた・止まった
-            self.close()
-            self.error = "出力先が止まったため、開き直しました"
-        if self.stream is None:
-            self.open()
+        with self.io:
+            if self.stream is not None and not self.stream.active:  # 機器が抜けた・止まった
+                self.close()
+                self.error = "出力先が止まったため、開き直しました"
+            if self.stream is None:
+                self.open()
 
     # ---------- 曲 ----------
     def load(self, track_id: str, stem_paths: dict[str, Path], levels: dict | None = None,
@@ -293,13 +336,14 @@ class Engine:
 
     # ---------- 操作 ----------
     def play(self) -> dict:
-        self._ensure_stream()
-        with self.lock:
-            if not self.stems:
-                return self.status()
-            if self.pos >= self.length - int(0.05 * self.sr):
-                self.pos = 0
-            self.playing, self.ended, self.fade_target = True, False, 1.0
+        with self.io:  # 開いた直後に、止まっているとみなされて放されないように
+            self._ensure_stream()
+            with self.lock:
+                if not self.stems:
+                    return self.status()
+                if self.pos >= self.length - int(0.05 * self.sr):
+                    self.pos = 0
+                self.playing, self.ended, self.fade_target = True, False, 1.0
         return self.status()
 
     def pause(self) -> dict:

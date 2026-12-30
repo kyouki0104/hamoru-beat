@@ -241,6 +241,16 @@ def _round_corners() -> None:
             pass
 
 
+def _start_now_playing() -> None:
+    """Windows の「再生中」の表示に曲名を出す（DEVLOG #86）。うまくいかなくてもアプリは動かす。"""
+    try:
+        from hamoru import nowplaying
+
+        nowplaying.start()
+    except Exception:
+        logging.exception("now playing")
+
+
 def open_in_browser(reason: str) -> None:
     logging.warning("ブラウザ版で起動します: %s", reason)
     if server_running():
@@ -314,7 +324,7 @@ def main() -> None:
                           text_select=True)
     try:
         api.attach(window)
-        webview.start(lambda: (_set_window_icon(), _round_corners()), private_mode=False, storage_path=str(ROOT / "data" / "webview"))
+        webview.start(lambda: (_set_window_icon(), _round_corners(), _start_now_playing() if server else None), private_mode=False, storage_path=str(ROOT / "data" / "webview"))
     except Exception as e:  # WebView2 ランタイムがないなど
         logging.exception("webview")
         if server:

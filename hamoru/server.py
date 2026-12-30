@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import __version__, align, player, autofill, config, furigana, library, playlists, lyrics as lrc, match, separation, translate, updater
+from . import __version__, align, player, autofill, config, furigana, importer, library, playlists, lyrics as lrc, match, separation, translate, updater
 from .config import MODEL_PRESETS, SUPPORTED_EXT, WEB_DIR, ensure_dirs, load_settings, save_settings
 
 app = FastAPI(title="Hamoru Beat", version=__version__)
@@ -39,6 +39,11 @@ async def _no_stale_ui(request, call_next):
     if path in ("/", "/live") or path.startswith("/assets/"):
         response.headers["Cache-Control"] = "no-cache"
     return response
+
+
+@app.on_event("startup")
+def _startup() -> None:
+    separation.recover()  # 前回の途中で止まった曲を片づける（DEVLOG #90）
 
 
 @app.on_event("shutdown")
@@ -200,9 +205,36 @@ def track(track_id: str) -> dict:
 
 @app.delete("/api/tracks/{track_id}")
 def delete(track_id: str) -> dict:
+    separation.cancel(track_id)  # 分離の途中・順番待ちなら、まず止める
     library.delete_track(track_id)
     playlists.remove_track_everywhere(track_id)
     return {"ok": True}
+
+
+@app.get("/api/separation")
+def separation_state() -> dict:
+    return separation.state()
+
+
+@app.post("/api/separation/{action}")
+def separation_control(action: str) -> dict:
+    if action not in ("pause", "resume"):
+        raise HTTPException(400, "unknown action")
+    try:
+        return separation.pause() if action == "pause" else separation.resume()
+    except (RuntimeError, OSError) as e:
+        raise HTTPException(500, str(e))
+
+
+@app.post("/api/tracks/{track_id}/retry")
+def retry_track(track_id: str) -> dict:
+    try:
+        separation.retry(track_id)
+        return library.read_meta(track_id)
+    except FileNotFoundError:
+        raise HTTPException(404, "曲が見つかりません")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 # ---------- 歌単（v1.3・DEVLOG #64） ----------
@@ -248,6 +280,40 @@ def delete_playlist(pid: str) -> dict:
 @app.post("/api/playlists/{pid}/tracks")
 def playlist_tracks(pid: str, body: PlaylistTracksBody) -> dict:
     return _pl_call(playlists.edit_tracks, pid, body.add, body.remove)
+
+
+@app.post("/api/import")
+def import_song(
+    title: str = Form(""),
+    artist: str = Form(""),
+    inst: UploadFile = File(...),
+    lead: UploadFile | None = File(None),
+    backing: UploadFile | None = File(None),
+    lyrics: UploadFile | None = File(None),
+    cover: UploadFile | None = File(None),
+) -> dict:
+    """分離済みの 1 曲を取り込む（DEVLOG #91）。"""
+    with tempfile.TemporaryDirectory(prefix="hamoru_import_", dir=config.UPLOAD_DIR, ignore_cleanup_errors=True) as tmp:
+        stems: dict[str, Path] = {}
+        for name, f in (("inst", inst), ("lead", lead), ("backing", backing)):
+            if f is None:
+                continue
+            ext = Path(f.filename or "").suffix.lower()
+            if ext not in SUPPORTED_EXT:
+                raise HTTPException(400, "対応していない形式です")
+            stems[name] = Path(tmp) / f"{name}{ext}"
+            with stems[name].open("wb") as out:
+                shutil.copyfileobj(f.file, out, 1 << 20)
+        try:
+            res = importer.import_track(
+                stems, title, artist,
+                lyric=lyrics.file.read(2 << 20) if lyrics else None,
+                cover=cover.file.read(match.MAX_COVER_BYTES + 1) if cover else None,
+            )
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+    importer.fill_missing(res["track"]["id"])
+    return res
 
 
 @app.post("/api/separate")

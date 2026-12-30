@@ -127,6 +127,12 @@ html.in-app:not(.maximized) .rz { display: block; }
 .chip:hover, .pill:hover { border-color: var(--line-2); background: var(--card-2); }
 
 .main { grid-area: main; overflow-y: auto; padding: 24px 30px 32px; outline: none; min-height: 0; }
+/* 画面のスクロールバー：見えて、つかめる太さに。右 6px は窓の大きさを変える帯（.rz-e）を避ける（DEVLOG #88） */
+.main::-webkit-scrollbar { width: 18px; }
+.main::-webkit-scrollbar-corner { background: transparent; }
+.main::-webkit-scrollbar-thumb { min-height: 56px; border-width: 3px 7px 3px 3px; background-color: color-mix(in srgb, var(--edge) 34%, transparent); }
+.main::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--edge) 55%, transparent); }
+.main::-webkit-scrollbar-thumb:active { background-color: color-mix(in srgb, var(--edge) 70%, transparent); }
 
 /* ===== 共通パーツ ===== */
 .page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; margin-bottom: 20px; }
@@ -263,6 +269,34 @@ input[type="range"]::-moz-range-thumb { width: 12px; height: 12px; border: 0; bo
 .drop-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; }
 .jobs { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; }
 .job { display: grid; grid-template-columns: 1fr auto; gap: 6px 14px; padding: 12px 14px; border-radius: var(--r-md); background: var(--card-2); border: 1px solid var(--line); }
+/* 分離済みの曲の取り込み（DEVLOG #91） */
+.imp-drop { margin: 0 0 16px; padding: 26px 20px; }
+.imp-list { display: grid; gap: 12px; }
+.imp-song { padding: 14px 16px; }
+.imp-song.error { border-color: var(--danger); }
+.imp-song.done { border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.imp-top { display: grid; grid-template-columns: 1.4fr 1fr auto; gap: 10px; align-items: center; }
+.imp-top input { min-width: 0; }
+.imp-slots { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+.imp-slot { position: relative; min-width: 0; }
+.imp-slot > button:first-child { width: 100%; height: 100%; display: flex; align-items: center; gap: 9px; padding: 10px 12px; text-align: left; border: 1px dashed var(--line-2); border-radius: var(--r-md); background: none; color: var(--mist); font: inherit; cursor: pointer; }
+.imp-slot > button:first-child:hover:not(:disabled), .imp-slot > button.over { border-color: var(--accent); }
+.imp-slot.has > button:first-child { border-style: solid; color: var(--frost); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.imp-slot svg { flex: none; width: 16px; height: 16px; color: var(--accent); }
+.imp-slot span { min-width: 0; }
+.imp-slot b { display: block; font-size: 12.5px; }
+.imp-slot small { display: block; font-size: 11.5px; color: var(--mist); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.imp-slot.has span { padding-right: 16px; }
+.imp-slot .x { position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; border: 0; border-radius: 99px; background: none; color: var(--mist); font-size: 15px; cursor: pointer; }
+.imp-slot .x:hover { color: var(--frost); background: color-mix(in srgb, var(--hi) 10%, transparent); }
+.imp-msg { margin: 10px 0 0; font-size: 12.5px; color: var(--mist); }
+.imp-song.error .imp-msg { color: var(--danger); }
+.imp-foot { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
+.imp-foot .primary { margin-left: auto; }
+@media (max-width: 1100px) { .imp-slots { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.job-bar { display: flex; align-items: center; gap: 10px; padding: 2px 4px; font-weight: 700; font-size: 13px; }
+.job-bar .muted { font-weight: 400; font-size: 12px; }
+.job-bar .btn { margin-left: auto; }
 .job-title { font-weight: 700; font-size: 13.5px; }
 .job-step { font-size: 12px; color: var(--mist); }
 .bar { grid-column: 1 / -1; height: 4px; border-radius: 9px; background: color-mix(in srgb, var(--hi) 7%, transparent); overflow: hidden; }

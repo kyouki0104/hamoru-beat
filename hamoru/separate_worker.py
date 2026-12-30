@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import shutil
 import sys
 import tempfile
@@ -253,7 +254,7 @@ def serve(models_dir: str) -> None:
     """
     log_path = _setup_logging()
     engine = None
-    emit(type="ready")
+    emit(type="ready", pid=os.getpid())
     for line in sys.stdin:
         line = line.strip()
         if not line:

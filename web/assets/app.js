@@ -10,7 +10,7 @@ const STEMS = {
   backing: { name: "ハモリ", sub: "コーラス", short: "CH-2" },
   inst: { name: "伴奏", sub: "楽器", short: "CH-3" },
 };
-const MODE_LABEL = { harmony: "ハモリ残し", inst: "完全インスト", three: "3トラック分離" };
+const MODE_LABEL = { harmony: "ハモリ残し", inst: "完全インスト", three: "3トラック分離", import: "取り込んだ曲" };
 const LIVE_STYLES = [
   { group: "配信向け", items: [
     { id: "neon", name: "ネオン・カラオケ", desc: "光がにじみ、歌った所から色が付く" },
@@ -303,6 +303,7 @@ function updateNowPlaying() {
   $("#npSub").textContent = t ? [t.artist, t.key ? `KEY ${t.key.label}` : "", t.key?.bpm ? `BPM ${Math.round(t.key.bpm)}` : ""].filter(Boolean).join(" ・ ") : "ライブラリから曲を選んでください";
   $("#npCover").style.cssText = t ? coverStyle(t.title) : "";
   $("#npCover").innerHTML = t ? coverArt(t) : "";
+  $("[data-quick=lead]").hidden = !!t && !t.stems?.includes("lead");  // 伴奏だけ取り込んだ曲
   $("[data-quick=backing]").hidden = !t?.stems?.includes("backing");
   syncQuick();
 }
@@ -359,7 +360,7 @@ $("#seek").oninput = e => engine.seek((e.target.value / 1000) * engine.duration)
 $("#master").oninput = e => engine.setMaster(e.target.value / 100);
 $$("[data-quick]").forEach(b => b.onclick = () => { const s = b.dataset.quick; engine.setMuted(s, !engine.muted[s]); syncQuick(); syncMixer(); });
 $("#btnCollapse").onclick = () => $("#app").classList.toggle("collapsed");
-$("#globalSearch").oninput = e => { state.query = e.target.value; if (!location.hash.startsWith("#/library")) location.hash = "#/library"; else renderLibraryRows(); };
+$("#globalSearch").oninput = e => { state.query = e.target.value; if (!location.hash.startsWith("#/library")) location.hash = "#/library"; else { renderLibraryRows(); restoreLibPos(); } };
 document.addEventListener("keydown", e => {
   if (e.code === "Space" && !["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(document.activeElement.tagName)) { e.preventDefault(); $("#btnPlay").click(); }
 });
@@ -437,12 +438,13 @@ async function loadLyrics() {
 }
 
 // ---------- ルーター ----------
-const routes = { home: viewHome, player: viewPlayer, library: viewLibrary, separate: viewSeparate, live: viewLive, roadmap: viewRoadmap, settings: viewSettings };
+const routes = { home: viewHome, player: viewPlayer, library: viewLibrary, separate: viewSeparate, import: viewImport, live: viewLive, roadmap: viewRoadmap, settings: viewSettings };
 async function route() {
   const [name, arg] = (location.hash.replace(/^#\//, "") || "home").split("/");
   $$(".nav a").forEach(a => a.classList.toggle("on", a.dataset.route === name));
   stopPolling();
   await (routes[name] || viewHome)(arg);
+  if (name !== "library") $("#view").scrollTop = 0;  // ライブラリでスクロールした分を、ほかの画面に持ち込まない
   $("#view").focus({ preventScroll: true });
 }
 window.addEventListener("hashchange", route);
@@ -561,8 +563,8 @@ async function viewSeparate() {
   drop.ondragleave = () => drop.classList.remove("over");
   drop.ondrop = async e => { e.preventDefault(); drop.classList.remove("over"); upload(await droppedFiles(e.dataTransfer)); };
   file.onchange = () => { upload([...file.files]); file.value = ""; };
-  renderJobs(); renderFlow();
-  pollTimer = setInterval(async () => { await refreshTracks(); renderJobs(); renderFlow(); }, 1500);
+  renderJobs(); renderFlow(); refreshJobs();
+  pollTimer = setInterval(async () => { await refreshJobs(); renderFlow(); }, 1500);
 }
 
 // v1.3：複数ファイル・フォルダごと（DEVLOG #63）。フォルダは中のサブフォルダまで探し、音声ファイルだけを使う
@@ -573,7 +575,7 @@ async function droppedFiles(dt) {
   if (!entries.length) return [...dt.files];
   const out = [];
   const walk = async entry => {
-    if (entry.isFile) { out.push(await new Promise((ok, ng) => entry.file(ok, ng))); return; }
+    if (entry.isFile) { const f = await new Promise((ok, ng) => entry.file(ok, ng)); f._path = entry.fullPath; out.push(f); return; }
     const reader = entry.createReader();
     for (;;) {
       const batch = await new Promise((ok, ng) => reader.readEntries(ok, ng));
@@ -618,15 +620,36 @@ function jobInfo(t) {
 }
 function renderJobs() {
   const box = $("#jobs"); if (!box) return;
-  const recent = state.tracks.filter(t => t.status !== "done" || Date.now() / 1000 - t.created_at < 3600).slice(0, 8);
-  box.innerHTML = recent.map(t => `
+  const sep = state.sep || {}, rank = t => t.id === sep.current ? 0 : t.status === "processing" ? 1 : t.status === "queued" ? 2 : t.status === "error" ? 3 : 4;
+  // いまの曲 → 待っている曲（入れた順）→ 失敗 → 最近終わった曲（DEVLOG #90）
+  const recent = state.tracks.filter(t => t.status !== "done" || Date.now() / 1000 - t.created_at < 3600)
+    .sort((a, b) => rank(a) - rank(b) || (rank(a) === 2 ? a.created_at - b.created_at : b.created_at - a.created_at));
+  const busy = recent.filter(t => rank(t) < 3).length;
+  const html = (busy || sep.paused ? `<div class="job-bar"><span>${sep.paused ? "一時停止中" : "分離しています"}</span><span class="muted">${`残り ${busy} 曲`}</span>
+      <button class="btn sm ${sep.paused ? "primary" : ""}" data-sep="${sep.paused ? "resume" : "pause"}">${icon(sep.paused ? "play" : "pause")}<span>${sep.paused ? "再開" : "一時停止"}</span></button></div>` : "")
+    + recent.slice(0, 30).map(t => `
     <div class="job ${t.status === "error" ? "error" : ""}">
       <div><div class="job-title">${esc(t.title)}</div>
       <div class="job-step">${t.status === "error" ? esc(t.error || "エラー") : esc(t.step || "待機中")}${t.key ? ` ・ KEY ${esc(t.key.label)}${t.key.bpm ? ` ・ BPM ${Math.round(t.key.bpm)}` : ""}` : ""}${jobInfo(t)}</div></div>
-      <div>${t.status === "done" ? `<button class="btn sm primary" data-open="${t.id}">${icon("play")}再生する</button>` : `<span class="tag ${t.status === "error" ? "amber" : "ice"}">${t.status === "error" ? "失敗" : `${t.progress || 0}%`}</span>`}</div>
+      <div>${t.status === "done" ? `<button class="btn sm primary" data-open="${t.id}">${icon("play")}再生する</button>` : `<span class="tag ${t.status === "error" ? "amber" : "ice"}">${t.status === "error" ? "失敗" : `${t.progress || 0}%`}</span> ${t.status === "error" ? `<button class="btn sm" data-retry="${t.id}">もう一度分離</button> ` : ""}<button class="btn sm ghost" data-deljob="${t.id}">削除</button>`}</div>
       <div class="bar"><i style="width:${t.status === "done" ? 100 : t.progress || 0}%"></i></div>
     </div>`).join("");
+  if (box._html === html) return;  // 変わっていないのに作り直すと、押している途中のボタンが消える
+  box._html = html; box.innerHTML = html;
   bindOpen(box);
+  const reload = async () => { await refreshJobs(); renderFlow(); };
+  $$("[data-sep]", box).forEach(b => b.onclick = async () => { b.disabled = true; try { await api(`/api/separation/${b.dataset.sep}`, { method: "POST" }); } catch (e) { toast(e.message, true); b.disabled = false; } await reload(); });
+  $$("[data-retry]", box).forEach(b => b.onclick = async () => { b.disabled = true; try { await api(`/api/tracks/${b.dataset.retry}/retry`, { method: "POST" }); } catch (e) { toast(e.message, true); b.disabled = false; } await reload(); });
+  $$("[data-deljob]", box).forEach(b => b.onclick = () => {
+    const t = state.tracks.find(x => x.id === b.dataset.deljob); if (!t) return;
+    const m = modal(`<h3>「${esc(t.title)}」を削除しますか？</h3><p class="muted">分離をやめて、この曲をライブラリから消します。元の音楽ファイルは消えません。</p><div class="modal-actions"><button class="btn" id="mNo">やめる</button><button class="btn primary" id="mYes">削除する</button></div>`);
+    $("#mNo").onclick = () => m.close();
+    $("#mYes").onclick = async () => { try { await api(`/api/tracks/${t.id}`, { method: "DELETE" }); toast("削除しました"); } catch (e) { toast(e.message, true); } m.close(); await reload(); };
+  });
+}
+async function refreshJobs() {
+  const [sep] = await Promise.all([api("/api/separation").catch(() => null), refreshTracks()]);
+  state.sep = sep; renderJobs();
 }
 function renderFlow() {
   const g = $("#flow"); if (!g) return;
@@ -1096,6 +1119,166 @@ async function translateLyrics() {
   };
 }
 
+// ---------- 分離済みの曲の取り込み（DEVLOG #91） ----------
+const IMP_SLOTS = [
+  ["inst", "伴奏", "必須", "note"], ["lead", "メインボーカル", "なくてもよい", "mic"], ["backing", "ハモリ", "なくてもよい", "harm"],
+  ["lyrics", "歌詞（LRC）", "なくてもよい", "edit"], ["cover", "ジャケット", "なくてもよい", "image"],
+];
+const IMP_ACCEPT = { lyrics: ".lrc,.txt", cover: "image/jpeg,image/png,image/webp" };
+const isLyricFile = f => /\.(lrc|txt)$/i.test(f.name), isImageFile = f => /\.(jpe?g|png|webp)$/i.test(f.name);
+const impFits = (slot, f) => slot === "lyrics" ? isLyricFile(f) : slot === "cover" ? isImageFile(f) : isAudio(f);
+// ファイル名から役割を見る。上から順に確かめる（「带和声伴奏」は伴奏、「去和声人声」はメイン）
+const IMP_ROLES = [
+  ["inst", "(?:[带帶无無去]和[声聲]|[纯純]|ハモリ入り|ハモリなし)?(?:伴奏|インスト(?:ゥルメンタル)?|カラオケ|オフボーカル|[无無去]人[声聲])|(?<![a-z])(?:instrumental|inst|karaoke|accompaniment|backing[ _-]*track|(?:off|no|minus)[ _-]*vocals?)(?![a-z])"],
+  ["lead", "[去无無]和[声聲][人干]?[声聲]|干声|主唱|メイン(?:ボーカル)?|(?<![a-z])lead(?:[ _-]*vocals?)?(?![a-z])"],
+  ["backing", "和[声聲]|ハモリ|コーラス|(?<![a-z])(?:harmony|harmonies|backing(?:[ _-]*vocals?)?)(?![a-z])"],
+  ["lead", "人[声聲]|ボーカル|(?<![a-z])(?:vocals?|acapella)(?![a-z])"],
+].map(([role, words]) => [role,
+  new RegExp(`(?<=.)[\\s_]*[(（\\[【]\\s*(?:${words})\\s*[)）\\]】].*$`, "i"),  // 曲名_(Vocals)_モデル名
+  new RegExp(`^[(（\\[【]\\s*(?:${words})\\s*[)）\\]】]`, "i"),                // 【伴奏】曲名
+  new RegExp(`[\\s_\\-－–.]*(?:${words})\\s*$`, "i"),                          // 曲名 伴奏
+  new RegExp(`^(?:${words})\\s*[_\\-－–.]\\s*`, "i")]);                             // 伴奏 - 曲名
+function impParse(f) {
+  const path = f._path || f.webkitRelativePath || "", dir = path.split("/").slice(0, -1).join("/");
+  let base = f.name.replace(/\.[^.]+$/, ""), role = isLyricFile(f) ? "lyrics" : isImageFile(f) ? "cover" : null;
+  if (role) base = base.replace(/^(cover|folder|front|lyrics?|歌词|歌詞|封面|ジャケット)$/i, "");
+  search: for (const pos of [1, 2, 3, 4]) for (const r of IMP_ROLES) if (r[pos].test(base)) {  // 曲名の途中の言葉（「和声的…」など）は見ない
+    if (!role) role = r[0];
+    base = base.replace(r[pos], ""); break search;
+  }
+  base = base.replace(/[\s_\-－–.]+$/, "").trim();
+  return { f, dir, role, base, key: base.toLowerCase().replace(/[\s_\-－–.()（）]+/g, "") };
+}
+function impNames(base) {
+  const m = base.match(/^(.+?)(?:\s+[-–]\s+|－)(.+)$/) || base.match(/^([^-]+)-([^-]+)$/);
+  return m ? { artist: m[1].trim(), title: m[2].trim() } : { artist: "", title: base };
+}
+function impGroup(files) {
+  const groups = [], parsed = files.map(impParse), norm = s => s.toLowerCase().replace(/[\s_\-－–.()（）]+/g, "");
+  for (const p of parsed.filter(p => isAudio(p.f))) {
+    const key = p.key || `/${p.dir}`;
+    let g = groups.find(g => g.key === key && g.dir === p.dir) || groups.find(g => g.key === key && !(p.role && g.files[p.role]));
+    if (!g || (p.role && g.files[p.role])) {
+      const names = impNames(p.base || p.dir.split("/").pop() || "");
+      groups.push(g = { key, dir: p.dir, ...names, files: {}, rest: [] });
+    }
+    if (p.role) g.files[p.role] = p.f; else g.rest.push(p.f);
+  }
+  // 名前から役割がわからない音声は、伴奏が空いているときだけ伴奏に。分離する前の原曲かもしれないので、声の欄には入れない
+  const left = [];
+  groups.forEach(g => { for (const f of g.rest) { if (g.files.inst) left.push(f); else g.files.inst = f; } delete g.rest; });
+  for (const p of parsed.filter(p => !isAudio(p.f))) {
+    const same = groups.filter(g => g.dir === p.dir);
+    const g = groups.find(g => p.key && g.key === p.key) || groups.find(g => p.key && (norm(g.title) === p.key || norm(impNames(p.base).title) === norm(g.title)))
+      || (same.length === 1 ? same[0] : groups.length === 1 ? groups[0] : null);
+    if (g && !g.files[p.role]) g.files[p.role] = p.f; else left.push(p.f);
+  }
+  return { groups, left };
+}
+let impSongs = [], impBusy = false, impSeq = 0;
+const impNew = (g = {}) => ({ id: ++impSeq, title: g.title || "", artist: g.artist || "", files: g.files || {}, status: "", message: "" });
+const impEmpty = s => !s.title && !s.artist && !Object.keys(s.files).length;
+async function viewImport() {
+  if (!impBusy) impSongs = impSongs.filter(s => s.status !== "done");
+  if (!impSongs.length) impSongs = [impNew()];
+  $("#view").innerHTML = `
+    <div class="page-head"><div><div class="eyebrow">${icon("up")} IMPORT</div><h1 class="page-title">曲の取り込み</h1>
+      <p class="page-lead">自分で用意した伴奏・ボーカル・歌詞・ジャケットを、分離せずにそのままライブラリへ入れます。元のファイルは変わりません。</p></div>
+      <div class="head-actions"><a class="btn" href="#/separate">${icon("chip")}まだ分離していない曲はこちら</a></div></div>
+    <div class="drop imp-drop" id="impDrop" tabindex="0" role="button" aria-label="取り込むファイルを選ぶ">${icon("up")}<b>ファイルやフォルダをここにドラッグ</b>
+      <span class="muted small">何曲分でもまとめて入れられます。ファイル名を見て、曲ごとに自動で振り分けます。</span>
+      <span class="drop-btns"><button type="button" class="btn sm" id="impPick">${icon("note")}ファイルを選ぶ（複数可）</button><button type="button" class="btn sm" id="impPickDir">${icon("lib")}フォルダを選ぶ</button></span></div>
+    <input type="file" id="impFiles" multiple hidden accept="audio/*,.flac,.m4a,.ogg,.aac,.aiff,.aif,.wav,.mp3,.lrc,.txt,image/jpeg,image/png,image/webp">
+    <input type="file" id="impDir" webkitdirectory multiple hidden><input type="file" id="impOne" hidden>
+    <div class="imp-list" id="impList"></div>
+    <div class="imp-foot"><button class="btn" id="impAdd">${icon("plus")}曲を手で追加</button><span class="muted small" id="impNote"></span><button class="btn primary" id="impGo">${icon("up")}<span></span></button></div>`;
+  const add = files => {
+    if (impBusy) return toast("取り込みが終わるまでお待ちください");
+    const ok = files.filter(f => isAudio(f) || isLyricFile(f) || isImageFile(f));
+    const { groups, left } = impGroup(ok);
+    if (!groups.length && left.length) {  // 歌詞やジャケットだけ：伴奏がある最後の曲へ
+      const s = [...impSongs].reverse().find(s => s.status !== "done");
+      left.splice(0).forEach(f => { const k = isLyricFile(f) ? "lyrics" : "cover"; if (s && !s.files[k]) s.files[k] = f; else left.push(f); });
+    }
+    if (groups.length) impSongs = impSongs.filter(s => !impEmpty(s)).concat(groups.map(impNew));
+    const n = left.length + files.length - ok.length;
+    if (n) toast(`どの曲のものかわからないファイル ${n} 個は入れませんでした`, true);
+    renderImport();
+  };
+  const drop = $("#impDrop");
+  drop.onclick = e => { if (!e.target.closest("button")) $("#impFiles").click(); };
+  drop.onkeydown = e => { if (e.target === drop && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); $("#impFiles").click(); } };
+  drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
+  drop.ondragleave = () => drop.classList.remove("over");
+  drop.ondrop = async e => { e.preventDefault(); drop.classList.remove("over"); add(await droppedFiles(e.dataTransfer)); };
+  $("#impPick").onclick = () => $("#impFiles").click();
+  $("#impPickDir").onclick = () => $("#impDir").click();
+  $("#impFiles").onchange = $("#impDir").onchange = e => { add([...e.target.files]); e.target.value = ""; };
+  $("#impAdd").onclick = () => { impSongs.push(impNew()); renderImport(); };
+  $("#impGo").onclick = runImport;
+  renderImport();
+}
+function renderImport() {
+  const box = $("#impList"); if (!box) return;
+  box.innerHTML = impSongs.map(s => {
+    const lock = impBusy || s.status === "done";
+    return `<section class="box imp-song ${s.status}" data-song="${s.id}">
+      <div class="imp-top"><input type="text" data-f="title" placeholder="曲名（必須）" aria-label="曲名" value="${esc(s.title)}" ${lock ? "disabled" : ""}>
+        <input type="text" data-f="artist" placeholder="アーティスト" aria-label="アーティスト" value="${esc(s.artist)}" ${lock ? "disabled" : ""}>
+        ${s.status === "done" ? `<button class="btn sm primary" data-open="${s.track}">${icon("play")}再生する</button>` : `<button class="btn sm ghost" data-rm ${lock ? "disabled" : ""}>外す</button>`}</div>
+      <div class="imp-slots">${IMP_SLOTS.map(([k, name, need, ic]) => { const f = s.files[k]; return `<div class="imp-slot ${f ? "has" : ""}"><button type="button" data-slot="${k}" ${lock ? "disabled" : ""}>${icon(f ? "check" : ic)}<span><b>${name}</b><small ${f ? 'translate="no"' : ""} title="${f ? esc(f.name) : ""}">${f ? esc(f.name) : need}</small></span></button>${f && !lock ? `<button type="button" class="x" data-clear="${k}" aria-label="ファイルを外す">×</button>` : ""}</div>`; }).join("")}</div>
+      ${s.message ? `<p class="imp-msg" role="status">${esc(s.message)}</p>` : ""}</section>`;
+  }).join("");
+  bindOpen(box);
+  $$("[data-song]", box).forEach(el => {
+    const s = impSongs.find(x => x.id === +el.dataset.song);
+    const put = (k, f) => {
+      if (!impFits(k, f)) return toast("この欄には使えない形式のファイルです", true);
+      s.files[k] = f; s.status = s.message = "";
+      if (!s.title && k !== "cover") Object.assign(s, impNames(impParse(f).base));
+      renderImport();
+    };
+    $$("[data-f]", el).forEach(i => i.oninput = () => { s[i.dataset.f] = i.value; impFoot(); });
+    $$("[data-rm]", el).forEach(b => b.onclick = () => { impSongs = impSongs.filter(x => x !== s); if (!impSongs.length) impSongs = [impNew()]; renderImport(); });
+    $$("[data-clear]", el).forEach(b => b.onclick = () => { delete s.files[b.dataset.clear]; renderImport(); });
+    $$("[data-slot]", el).forEach(b => {
+      const k = b.dataset.slot;
+      b.onclick = () => { const one = $("#impOne"); one.accept = IMP_ACCEPT[k] || "audio/*,.flac,.m4a,.ogg,.aac,.aiff,.aif,.wav,.mp3"; one.value = ""; one.onchange = () => { if (one.files[0]) put(k, one.files[0]); }; one.click(); };
+      b.ondragover = e => { e.preventDefault(); b.classList.add("over"); };
+      b.ondragleave = () => b.classList.remove("over");
+      b.ondrop = e => { e.preventDefault(); b.classList.remove("over"); if (e.dataTransfer.files[0]) put(k, e.dataTransfer.files[0]); };
+    });
+  });
+  impFoot();
+}
+const impReady = s => s.status !== "done" && s.title.trim() && s.files.inst;
+function impFoot() {
+  const go = $("#impGo"); if (!go) return;
+  const n = impSongs.filter(impReady).length, bad = impSongs.filter(s => s.status !== "done" && !impEmpty(s) && !impReady(s)).length;
+  go.disabled = impBusy || !n;
+  $("span", go).textContent = impBusy ? "取り込み中…" : `${n} 曲をライブラリに入れる`;
+  $("#impNote").textContent = bad ? `曲名か伴奏が足りない曲が ${bad} 曲あります` : "";
+}
+async function runImport() {
+  if (impBusy) return;
+  impBusy = true; let ok = 0, ng = 0;
+  for (const s of impSongs.filter(impReady)) {
+    s.status = "busy"; s.message = "取り込んで、キーと BPM を調べています"; renderImport();
+    const fd = new FormData();
+    fd.append("title", s.title.trim()); fd.append("artist", s.artist.trim());
+    Object.entries(s.files).forEach(([k, f]) => fd.append(k, f, f.name));
+    try {
+      const r = await api("/api/import", { method: "POST", body: fd });
+      s.status = "done"; s.track = r.track.id; s.message = r.warnings[0] || "ライブラリに入れました"; s.files = Object.fromEntries(Object.entries(s.files).map(([k, f]) => [k, { name: f.name }])); ok++;
+    } catch (e) { s.status = "error"; s.message = e.message; ng++; }
+    renderImport();
+  }
+  impBusy = false;
+  await refreshTracks(); renderImport();
+  if (ok) toast(`${ok} 曲をライブラリに入れました`);
+  if (ng) toast(`${ng} 曲は取り込めませんでした`, true);
+}
+
 // ---------- ライブラリ ----------
 async function viewLibrary() {
   await refreshTracks();
@@ -1105,14 +1288,37 @@ async function viewLibrary() {
   $("#view").innerHTML = `
     <div class="page-head"><div><div class="eyebrow">${icon("lib")} YOUR LIBRARY</div><h1 class="page-title">ライブラリ</h1>
       <p class="page-lead">分離した曲は Hamoru Beat フォルダの data に保存されています。歌単を作って曲を分けておけます。</p></div>
-      <a class="btn primary" href="#/separate">${icon("up")}曲を追加</a></div>
+      <div class="head-actions"><a class="btn" href="#/separate">${icon("chip")}曲を分離する</a><a class="btn primary" href="#/import">${icon("up")}分離済みの曲を取り込む</a></div></div>
     <div class="pl-bar" id="plBar"></div>
     <div class="bulk" id="bulk" hidden></div>
     <div class="box" style="padding:6px 8px"><table class="lib"><thead><tr><th class="pick-col"><input type="checkbox" id="pickAll" aria-label="すべて選ぶ"></th><th>曲</th><th>長さ</th><th>キー</th><th>BPM</th><th>分け方</th><th>状態</th><th></th></tr></thead><tbody id="libBody"></tbody></table></div>`;
   $("#pickAll").onchange = e => { visibleTracks().forEach(t => e.target.checked ? state.picked.add(t.id) : state.picked.delete(t.id)); renderLibraryRows(); };
   renderPlBar();
   renderLibraryRows();
+  restoreLibPos();
 }
+// ライブラリの見ていた位置を覚える（DEVLOG #88）。歌単ごとに「いちばん上に見えていた曲」で覚えるので、
+// 曲が増えてもずれない。アプリを閉じても残る。検索中の位置は覚えない。
+const LIB_POS = "hamoru.libPos";
+let libPos = {}, libPosTick = 0, libPosSave = 0;
+try { libPos = JSON.parse(localStorage.getItem(LIB_POS)) || {}; } catch {}
+function rememberLibPos() {
+  libPosTick = 0;
+  const body = $("#libBody"), view = $("#view");
+  if (!body || state.query) return;
+  const top = view.getBoundingClientRect().top;
+  const row = view.scrollTop > 0 && $$("tr[data-row]", body).find(r => r.getBoundingClientRect().bottom > top);
+  libPos[state.plFilter] = row ? { id: row.dataset.row, off: Math.round(row.getBoundingClientRect().top - top), y: Math.round(view.scrollTop) } : { y: 0 };
+  clearTimeout(libPosSave);
+  libPosSave = setTimeout(() => { try { localStorage.setItem(LIB_POS, JSON.stringify(libPos)); } catch {} }, 150);
+}
+function restoreLibPos() {
+  const view = $("#view"), p = state.query ? null : libPos[state.plFilter];
+  view.scrollTop = p?.y || 0;
+  const row = p?.id && $(`#libBody tr[data-row="${p.id}"]`);
+  if (row) view.scrollTop += row.getBoundingClientRect().top - view.getBoundingClientRect().top - p.off;
+}
+$("#view").addEventListener("scroll", () => { if (!libPosTick) libPosTick = requestAnimationFrame(rememberLibPos); }, { passive: true });
 // ---------- 歌単（v1.3・DEVLOG #64） ----------
 function visibleTracks() {
   const q = state.query.toLowerCase();
@@ -1129,7 +1335,7 @@ function renderPlBar() {
       ${state.playlists.map(p => `<button class="pl-tab" role="tab" data-pl="${p.id}" aria-selected="${state.plFilter === p.id}">${icon("note")}${esc(p.name)}<i>${p.tracks.length}</i></button>`).join("")}
       <button class="pl-tab add" id="plNew">${icon("plus")}新しい歌単</button></div>
     ${cur ? `<div class="pl-tools"><button class="btn sm ghost" id="plRename">${icon("edit")}名前を変える</button><button class="btn sm ghost" id="plDelete">歌単を消す</button></div>` : ""}`;
-  $$("[data-pl]", bar).forEach(b => b.onclick = () => { state.plFilter = b.dataset.pl; state.picked.clear(); renderPlBar(); renderLibraryRows(); });
+  $$("[data-pl]", bar).forEach(b => b.onclick = () => { state.plFilter = b.dataset.pl; state.picked.clear(); renderPlBar(); renderLibraryRows(); restoreLibPos(); });
   $("#plNew").onclick = () => playlistNameModal("新しい歌単", "", async name => { const p = await api("/api/playlists", { json: { name } }); state.playlists.push(p); state.plFilter = p.id; renderPlBar(); renderLibraryRows(); toast(`歌単「${name}」を作りました。曲の「歌単へ」から入れられます`); });
   $("#plRename")?.addEventListener("click", () => playlistNameModal("歌単の名前を変える", cur.name, async name => { const p = await api(`/api/playlists/${cur.id}`, { method: "PATCH", json: { name } }); cur.name = p.name; renderPlBar(); }));
   $("#plDelete")?.addEventListener("click", () => {

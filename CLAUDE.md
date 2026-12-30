@@ -30,6 +30,8 @@
 - `hamoru/server.py`：FastAPI。`hamoru/config.py`（設定・`INSTALLED` 判定）、`library.py`、`separation.py`（audio-separator を常駐の子プロセスで）、`analysis.py`（キー・BPM）。
 - 歌詞：`match.py`（LRCLIB・iTunes・CAA の検索と「曲名とアーティストが完全一致」の判定）、`autofill.py`、`align.py` / `align_worker.py`（stable-ts + whisper small で時間合わせ、`_torchaudio_shim.py`）、`setup_ai.py`。
 - 再生（v1.6・DEVLOG #80）：`player.py`（sounddevice で WASAPI へ直接出す・共有／排他・出力先は設定の audio）。画面の `NativeEngine` が `/api/player` を呼ぶ。sounddevice がなければ app.js の Web Audio の `Engine` で再生。
+- `importer.py`：分離済みの伴奏・声・LRC・ジャケットの取り込み（画面は `#/import`・DEVLOG #91）。分離の一時停止・取り消し・起動時の片づけは `separation.py`（#90）。
+- `nowplaying.py`：Windows の「再生中」の表示に曲名・位置を知らせる（pythonnet・DEVLOG #86）。
 - `furigana.py`（fugashi + unidic-lite）、`playlists.py`、`translate.py`、`updater.py`（新しい版のお知らせと一括更新）、`_nowindow.py`（cmd の窓を出さない）。
 - 画面：`web/index.html`、`web/assets/app.js`・`app.css`。表示言語は `web/assets/i18n.js` + `i18n-dict.js`（**日本語の文がそのままキー**。新しい文を足したら中文・English も対応表に足す。テストが 3 言語そろっているか確かめる）。
 - インストーラー：`installer/hamoru.iss`（Inno Setup・**UTF-8 BOM 1 つ**。1 つの窓を [Code] で自分で描いている）、`hamoru/bootstrap.py`（部品のダウンロード）、`hamoru/setup_ui.py` + `web/setup.html`（部品の準備画面）。安装包は `.github/workflows/installer.yml`（dev に push で試作、`v*` タグで Release に添付）。

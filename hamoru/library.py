@@ -94,6 +94,11 @@ def list_tracks() -> list[dict[str, Any]]:
 
 
 def delete_track(track_id: str) -> None:
+    # 先に meta.json を消す。使用中のファイルが残っても、一覧には出ないように
+    try:
+        (track_dir(track_id) / "meta.json").unlink(missing_ok=True)
+    except OSError:
+        pass
     shutil.rmtree(track_dir(track_id), ignore_errors=True)
 
 
