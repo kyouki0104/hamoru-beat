@@ -32,5 +32,7 @@
   bar.addEventListener("mousedown", e => { if (e.target.closest("button")) e.stopPropagation(); });  // 按钮上不拖动窗口
   bar.onclick = async e => { const k = e.target.closest("button")?.dataset.k; if (!k) return; await (act[k] ? act[k]() : send("/api/background/act", { action: k })); setTimeout(stems, 250); };
   box.addEventListener("mouseenter", stems); addEventListener("resize", () => { fit = ""; });
+  const lang = async () => { try { const l = (await (await fetch("/api/settings")).json()).ui_lang; if (l !== UI.lang) UI.set(l); } catch {} };
+  box.addEventListener("mouseenter", lang); lang();
   look(); stems(); OV.go();
 })();

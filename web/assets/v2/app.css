@@ -368,3 +368,9 @@ img.cover{object-fit:cover}.amz{font-size:11.5px;color:var(--mist);margin-left:8
 .brd .bname{background:linear-gradient(100deg,#f3eefa 40%,#ffc4dd 50%,#f3eefa 60%) 0 0/260% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;text-shadow:none;animation:bnm 9s linear infinite;animation-delay:var(--t,0s)}@keyframes bnm{0%,55%{background-position:100% 0}to{background-position:0 0}}.calm .brd .bname,.low .brd .bname{animation:none!important}
 .bdr>button:first-child{position:relative;overflow:hidden}.bdr>button:first-child:after{content:"";position:absolute;inset:0 auto 0 0;width:28%;background:linear-gradient(100deg,transparent,#ffffff2e,transparent);transform:translateX(-120%);animation:bsw 8s ease-in-out infinite;animation-delay:var(--t,0s)}@keyframes bsw{0%,68%{transform:translateX(-120%)}to{transform:translateX(480%)}}.calm .bdr>button:after,.low .bdr>button:after{display:none}
 .qrb svg path{fill:#111;stroke:none}.qrb svg path:first-child{fill:#fff}
+/* 日语时用日语字形的字体（DEVLOG #119） */
+:root:lang(ja){--ui:Inter,"Noto Sans JP","BIZ UDPGothic","Meiryo","Microsoft YaHei UI",system-ui,sans-serif}
+.secs:has(button:nth-child(6)){overflow-x:auto;scrollbar-width:none;mask:linear-gradient(90deg,#000 calc(100% - 26px),#0000)}.secs:has(button:nth-child(6)) button{flex:none;padding:0 9px;font-size:12px;white-space:nowrap}.secs:has(button:nth-child(6)) button:last-child{margin-right:26px}
+:root:is(:lang(ja),:lang(en)) .lyt .four .btn{font-size:11.5px;padding:0 3px;gap:3px;white-space:nowrap}
+:root:is(:lang(ja),:lang(en)) .mx{grid-template-columns:40px 54px 20px minmax(0,1fr) 44px}:root:is(:lang(ja),:lang(en)) .mx b{font-size:12px;white-space:nowrap}:root:is(:lang(ja),:lang(en)) .mx b small{font-size:10px}
+:root:is(:lang(ja),:lang(en)) .setp nav>button{padding:0 6px 0 8px;gap:8px;font-size:13px;text-align:left;white-space:nowrap}

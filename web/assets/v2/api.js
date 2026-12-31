@@ -7,8 +7,8 @@ const RS = { state: "idle", paused: false, count: 0, time: 0, begin: 0, peak: 0,
 const winApi = () => window.pywebview?.api;
 
 /* ---------- 请求 ---------- */
-const jaMap = (() => { const m = new Map(), pat = []; for (const [k, v] of Object.entries(window.HAMORU_DICT || {})) { if (!v?.[0]) continue; if (/\{\d\}/.test(k)) { const o = []; pat.push([new RegExp("^" + k.replace(/[.*+?^$()|[\]\\]/g, "\\$&").replace(/\{(\d)\}/g, (_, n) => { o.push(+n); return "([\\s\\S]+?)"; }) + "$"), v[0], o]); } else m.set(k, v[0]); } return { m, pat }; })();
-const jaTxt = t => { t = String(t || "").trim(); if (jaMap.m.has(t)) return jaMap.m.get(t); for (const [re, v, o] of jaMap.pat) { const x = re.exec(t); if (x) return v.replace(/\{(\d)\}/g, (_, n) => x[o.indexOf(+n) + 1] ?? ""); } return t; };
+const jaMap = (() => { const m = new Map(), pat = []; for (const [k, v] of Object.entries(window.HAMORU_DICT || {})) { if (!v?.[0]) continue; if (/\{\d\}/.test(k)) { const o = []; pat.push([new RegExp("^" + k.replace(/[.*+?^$()|[\]\\]/g, "\\$&").replace(/\{(\d)\}/g, (_, n) => { o.push(+n); return "([\\s\\S]+?)"; }) + "$"), v, o]); } else m.set(k, v); } return { m, pat }; })();
+const jaTxt = t => { t = String(t || "").trim(); if (UI.lang === "ja") return t; const l = UI.lang === "en" ? 1 : 0; if (jaMap.m.has(t)) return jaMap.m.get(t)[l]; for (const [re, v, o] of jaMap.pat) { const x = re.exec(t); if (x) return v[l].replace(/\{(\d)\}/g, (_, n) => x[o.indexOf(+n) + 1] ?? ""); } return t; };
 const api = async (u, o) => { let r; try { r = await fetch(u, o); } catch { throw Object.assign(new Error("连不上 Hamoru Beat，请确认软件还开着"), { net: 1 }); } const j = await r.json().catch(() => null); if (!r.ok) throw Object.assign(new Error(typeof j?.detail === "string" ? jaTxt(j.detail) : "这一步没有成功"), { status: r.status, api: 1 }); return j; };
 const send = (m, u, b) => api(u, { method: m, headers: { "content-type": "application/json" }, body: b === undefined ? undefined : JSON.stringify(b) });
 const post = (u, b = {}) => send("POST", u, b), patch = (u, b) => send("PATCH", u, b), put = (u, b) => send("PUT", u, b), del = u => send("DELETE", u);
@@ -185,6 +185,10 @@ const modLoad = async () => { const l = await api("/api/models"); S.mods = l.map
   S.mdl = {}; l.forEach((m, i) => { if (["waiting", "downloading"].includes(m.state)) S.mdl[i] = m.progress; const d = S.dls.find(x => x[2] === m.id), v = m.ready ? 100 : m.state === "failed" ? -1 : m.progress; if (m.state) { if (d) d[1] = v; else S.dls.push([S.mods[i][0], v, m.id]); } else if (d) { if (m.ready) { if (d[1] !== 100) toast(`${d[0]}已经可以用了`); d[1] = 100; } else S.dls = S.dls.filter(x => x !== d); } }); draw(); return Object.keys(S.mdl).length; };
 const sepLoad = async () => { const s = await api("/api/separation"); if (S.paused !== s.paused) { S.paused = s.paused; draw(); } };
 
+/* 界面语言：日语时歌词翻译也用日语，中文时用中文，英语时保持原来的 */
+const langSet = (l, set) => { UI.set(l); const b = { ui_lang: UI.lang }; if (l !== "en") b.language = UI.lang; if (!set || Object.keys(b).some(k => set[k] !== b[k])) post("/api/settings", b).then(() => { if (!set) lyCheck(1); }).catch(e => toast(e.message)); S.shB = UI.dflt(S.shB, "点一下歌名旁边的按钮就能复制，发给我点歌"); S.bname = UI.dflt(S.bname, "我的歌单"); };
+document.addEventListener("change", e => { if (e.target.dataset.lang !== undefined) { langSet(e.target.value); render(); } });
+
 /* ---------- 开始 ---------- */
 async function apiInit() {
   try {
@@ -192,7 +196,7 @@ async function apiInit() {
     const v = ui.view || {}; for (const k of VK) if (v[k] !== undefined) S[k] = v[k]; if (S.bg === "img") S.img = "/api/ui/bg?v=" + Date.now();
     Object.assign(SP, ui.sepPre || {}); S.lsets = ui.livePresets?.list || S.lsets; Object.assign(saved, ui.livePresets?.saved || {});
     S.host = bg.app; S.lon = M.lon = bg.live; S.close = M.close = bg.close; keysIn(bg.shortcuts); kState(bg); deskIn(bg.desk); M.desk = JSON.stringify(deskOut()); liveIn(set.live); M.live = JSON.stringify(liveOut()); S.cover2 = M.cover2 = set.auto_match !== false;
-    if (set.ui_lang !== "zh" || set.language !== "zh") post("/api/settings", { ui_lang: "zh", language: "zh" });
+    langSet(seen() || set.ui_lang !== "ja" ? set.ui_lang : UI.guess(), set);
     await tracksLoad(1); const lk = new Set(ui.likes || []); songs.forEach(s => { s.like = lk.has(s.tid); if (ui.names?.[s.tid]) s.t0 = ui.names[s.tid]; }); const pos = new Map((ui.order || []).map((t, i) => [t, i])); ord = songs.map(s => s.id).sort((a, b) => (pos.get(tidOf(a)) ?? 1e6 + a) - (pos.get(tidOf(b)) ?? 1e6 + b));
     await Promise.all([catsLoad(ui.catOrder), playsLoad(), boardLoad(), takesLoad(), sysLoad(), modLoad(), sepLoad(), aoLoad(false, 1), micLoad(false, 1), api("/api/remote").then(remIn), api("/api/autostart").then(r => { S.boot = M.boot = r.on; })]);
     const st = await api("/api/player"); E.tid = null; S.cur = M.cur = byTid.get(st.track_id) ?? S.recent[0] ?? playable()[0]?.id ?? -1; take(st);

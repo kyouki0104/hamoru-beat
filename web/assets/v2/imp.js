@@ -2,8 +2,8 @@
 Object.assign(S, { itab: "raw", irun: true, icat: "未分类", iraw: [], ims: [{ t: "", a: "", f: {} }] });
 const ISLOT = [["伴奏", "必需", "one1"], ["人声", "可以不放", "mic"], ["和声", "可以不放", "note"], ["歌词", "不放会自动找", "doc"], ["封面", "不放会自动找", "imgadd"]];
 const iAud = n => /\.(flac|wav|mp3|m4a|aac|ogg|aiff?)$/i.test(n), iLrc = n => /\.(lrc|txt)$/i.test(n), iImg = n => /\.(png|jpe?g|webp)$/i.test(n);
-const iRole = n => iLrc(n) ? "歌词" : iImg(n) ? "封面" : /和声|harm|back(ing)?.?voc|ハモリ/i.test(n) ? "和声" : /伴奏|inst|karaoke|off.?vocal|minus/i.test(n) ? "伴奏" : /人声|主唱|vocal|vox/i.test(n) ? "人声" : "";
-const iBase = n => n.replace(/\.[^.]+$/, "").replace(/[\s_\-（(\[]*(和声|伴奏|人声|主唱|ハモリ|harmony|instrumental|inst|karaoke|vocals?|vox|cover|封面|歌词)[)）\]]*$/i, "").trim();
+const iRole = n => iLrc(n) ? "歌词" : iImg(n) ? "封面" : /带和声|ハモリ入り|with.harmony/i.test(n) ? "伴奏" : /和声|harm|back(ing)?.?voc|ハモリ/i.test(n) ? "和声" : /伴奏|inst|backing|karaoke|off.?vocal|minus/i.test(n) ? "伴奏" : /人声|主唱|ボーカル|メイン|vocal|vox|[_\- ]lead\b/i.test(n) ? "人声" : "";
+const iBase = n => n.replace(/\.[^.]+$/, "").replace(/[\s_\-（(\[]*(带和声伴奏|ハモリ入りの伴奏|backing with harmony|和声|伴奏|人声|主唱|メインボーカル|メイン|ボーカル|ハモリ|lead|backing|harmony|instrumental|inst|karaoke|vocals?|vox|cover|封面|歌词)[)）\]]*$/i, "").trim();
 const iOk = m => m.t.trim() && m.f.伴奏, iEmpty = m => !m.t && !m.a && !Object.keys(m.f).length;
 const pickMany = (accept, dir, cb) => { const f = document.createElement("input"); f.type = "file"; f.multiple = true; if (dir) f.webkitdirectory = true; else f.accept = accept; f.onchange = () => { if (f.files.length) { cb([...f.files]); render(); } }; f.click(); return 1; };
 const iAdd = fs => { let skip = 0;

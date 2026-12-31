@@ -57,3 +57,6 @@ document.addEventListener("scroll", e => { if (e.target.id === "lyrics") lyFade(
 P.push(() => { const b = $("#lyrics"); if (b) lyFade(b); });
 /* 文字放大完成后再校正一次，让唱到的那句正好在中间（用户自己滚动过就不动） */
 document.addEventListener("transitionend", e => { const b = e.target.closest?.("#lyrics"); if (b && e.propertyName === "font-size" && b._to && Math.abs(b.scrollTop - b._at) < 1) { b.scrollTop = b._to(); b._at = b.scrollTop; } });
+/* 和声段落多的时候排成一行，滚轮左右移动 */
+document.addEventListener("wheel", e => { const b = e.target.closest?.(".secs"); if (b && b.scrollWidth > b.clientWidth && !e.shiftKey) { b.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
+document.addEventListener("click", e => { const b = e.target.closest?.(".secs"), x = b?.scrollLeft; if (x) setTimeout(() => { const n = $(".secs"); if (n) n.scrollLeft = x; }); }, true);

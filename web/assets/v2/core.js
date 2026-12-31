@@ -35,7 +35,7 @@ const I = (act, icon, label, d = {}, on = null) => `<button class="ico" data-act
 const SW = (k, label) => `<button class="sw" role="switch" aria-checked="${!!S[k]}" aria-label="${esc(label)}" data-act="flip" data-k="${k}"></button>`;
 const SEG = (k, o) => `<div class="seg">${o.map(x => { const [v, n] = [].concat(x, x); return `<button data-act="put" data-k="${k}" data-v="${v}" aria-pressed="${String(S[k]) === String(v)}">${n}</button>`; }).join("")}</div>`;
 const RNG = (k, a, b, label, unit = "") => `<label class="rng"><span>${label}</span><input type="range" id="r-${k}" data-num="${k}" data-u="${unit}" min="${a}" max="${b}" value="${S[k]}" aria-label="${esc(label)}"><output>${S[k]}${unit}</output></label>`;
-const SEL = (k, o, label) => `<select id="s-${k}" data-put="${k}" aria-label="${esc(label)}">${o.map(x => `<option ${String(S[k]) === x ? "selected" : ""}>${x}</option>`).join("")}</select>`;
+const SEL = (k, o, label) => `<select id="s-${k}" data-put="${k}" aria-label="${esc(label)}">${o.map(x => `<option value="${esc(String(x))}" ${String(S[k]) === x ? "selected" : ""}>${x}</option>`).join("")}</select>`;
 const TXT = (k, ph, cls = "") => `<input class="field ${cls}" id="t-${k}" data-txt="${k}" value="${esc(S[k] || "")}" placeholder="${esc(ph)}" aria-label="${esc(ph)}">`;
 const ROW = (t, d, c) => `<div class="set"><div><b>${t}</b>${d ? `<small>${d}</small>` : ""}</div><div class="row">${c}</div></div>`;
 const SEC = (en, t, r = "") => `<div class="sec"><div><i>${en}</i><h2>${t}</h2></div>${r}</div>`;

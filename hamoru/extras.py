@@ -102,6 +102,14 @@ def level_stems(track_id: str) -> None:
         tmp.replace(p)
 
 
+# 書き出すファイルの名前：メイン・ボーカル・ハモリ・伴奏・ハモリ入りの伴奏（画面の言語に合わせる。画面の lang-dict.js と同じ言葉）
+STEM_NAMES = {
+    "zh": ("主唱", "人声", "和声", "伴奏", "带和声伴奏"),
+    "ja": ("メイン", "ボーカル", "ハモリ", "伴奏", "ハモリ入りの伴奏"),
+    "en": ("Lead", "Vocals", "Harmony", "Backing", "Backing with harmony"),
+}
+
+
 def export_stems(track_id: str, dest: str) -> str:
     """「曲名 - アーティスト」のフォルダを作り、全部のトラックを入れる。"""
     m = library.read_meta(track_id)
@@ -109,7 +117,8 @@ def export_stems(track_id: str, dest: str) -> str:
     name = safe_name(m.get("title", ""))
     d = folder_ok(dest) / safe_name(" - ".join(x for x in (m.get("title"), m.get("artist")) if x))
     d.mkdir(parents=True, exist_ok=True)
-    labels = {"lead": "人声" if mode == "inst" else "主唱", "backing": "和声", "inst": "带和声伴奏" if mode == "harmony" else "伴奏"}
+    lead, vocal, backing, inst, mixed = STEM_NAMES[config.load_settings()["ui_lang"]]
+    labels = {"lead": vocal if mode == "inst" else lead, "backing": backing, "inst": mixed if mode == "harmony" else inst}
     for s in m.get("stems") or []:
         shutil.copy2(library.stem_path(track_id, s), d / f"{name}_{labels[s]}.wav")
     return str(d)
