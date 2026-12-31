@@ -20,7 +20,7 @@ const cfRows = () => playable().filter(s => (s.t + s.a).toLowerCase().includes(S
 Object.assign(A, {
   catFill: () => { S.cfq = ""; S.cfs = new Set(songs.filter(s => s.cat === S.cat).map(s => s.id)); dialog(`<div class="row nw"><div class="grow"><h2>添加歌曲到「${esc(S.cat)}」</h2><small>勾选要放进这个分类的歌；已经在别的分类里的歌会移过来。</small></div>${I("shut", "x", "关闭添加歌曲")}</div><input class="field" id="cfq" placeholder="搜歌名或歌手…" aria-label="搜歌名或歌手"><div class="cfl" id="cfl">${cfRows()}</div><div class="row upf">${B("shut", "取消", "line")}${B("cfDo", "保存", "pri")}</div>`, 520); return 1; },
   cfDo: () => { songs.forEach(s => { if (S.cfs.has(s.id)) s.cat = S.cat; else if (s.cat === S.cat) s.cat = ""; }); shut(); toast(`「${S.cat}」现在有 ${S.cfs.size} 首歌`); },
-  bArtRen: () => { prompt2("重命名歌手", "bArtDo", S.bart, {}, "新歌手名"); return 1; }, bArtDo: () => { const v = $("#pv").value.trim(); if (!v) return toast("请输入歌手名"), 1; const l = songs.filter(s => s.a === S.bart); l.forEach(s => { s.t0 ||= [s.t, s.a]; s.a = v; }); S.bart = v; shut(); toast(`已更新 ${l.length} 首歌的歌手`); },
+  bArtRen: () => { prompt2("重命名歌手", "bArtDo", S.bart, {}, "新歌手名"); return 1; }, bArtDo: () => { const v = $("#pv").value.trim(); if (!v) return toast("请输入歌手名"), 1; const l = songs.filter(s => artsOf(s.a).includes(S.bart)); l.forEach(s => { s.t0 ||= [s.t, s.a]; s.a = s.a.split(new RegExp(`(${ARTX.source})`)).map(x => x.trim() === S.bart ? v : x).join(""); }); S.bart = v; shut(); toast(`已更新 ${l.length} 首歌的歌手`); },
 });
 document.addEventListener("input", e => { if (e.target.id === "cfq") { S.cfq = e.target.value; $("#cfl").innerHTML = cfRows(); } });
 document.addEventListener("change", e => { const c = e.target.dataset.cf; if (c !== undefined) e.target.checked ? S.cfs.add(+c) : S.cfs.delete(+c); });

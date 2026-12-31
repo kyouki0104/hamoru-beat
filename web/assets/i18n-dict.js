@@ -745,6 +745,7 @@ window.HAMORU_DICT = {
   "この書体は読み込めませんでした": ["读不了这个字体文件", "Couldn't read this font"],
   "配信用歌詞の設定が正しくありません": ["投屏歌词的设置不正确", "Invalid live lyrics settings"],
   "画像は 8 MB までです": ["图片最大 8 MB", "Images can be up to 8 MB"],
+  "背景の動画は 40 MB までです": ["背景视频最大 40 MB", "Background videos can be up to 40 MB"],
   "区間の時間が正しくありません": ["段落的时间不正确", "Invalid section times"],
   "区間が重なっています": ["段落的时间重叠了", "Sections overlap"],
   "区間は 100 個までです": ["段落最多 100 个", "Up to 100 sections"],

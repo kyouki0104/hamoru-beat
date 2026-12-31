@@ -35,7 +35,7 @@ def _load() -> dict[str, Any]:
     except (OSError, ValueError):
         PATH.replace(PATH.with_suffix(".broken.json"))  # 壊れていたら残しておき、新しく始める
     d = d if isinstance(d, dict) else {}
-    return {"name": str(d.get("name") or ""), "items": [i for i in d.get("items", []) if isinstance(i, dict) and i.get("track_id")]}
+    return {"name": str(d.get("name") or ""), "look": clean_look(d.get("look")), "items": [i for i in d.get("items", []) if isinstance(i, dict) and i.get("track_id")]}
 
 
 def _save(d: dict[str, Any]) -> None:
@@ -51,7 +51,59 @@ def clean_tags(tags: list[str]) -> list[str]:
 
 
 def avatar_path():  # noqa: ANN201
-    return next(iter(DATA_DIR.glob("board_avatar.*")), None)
+    return image_path("avatar")
+
+
+# ---------- 見た目と自己紹介（右側のパネル・#123） ----------
+IMAGES = ("avatar", "logo", "bg")
+MAX_VIDEO = 40 * 1024 * 1024
+SCENES = ("sky", "day", "petal", "dusk", "aurora", "mist", "night", "img")
+LOOK: dict[str, Any] = {"who": "", "bio": "", "scene": "sky", "skin": "plain", "move": True, "color": "", "dim": 45, "panel": 0, "x": 50, "y": 50}
+
+
+def image_path(kind: str):  # noqa: ANN201
+    return next(iter(DATA_DIR.glob(f"board_{kind}.*")), None)
+
+
+def video_ext(data: bytes) -> str | None:
+    if data[4:8] == b"ftyp":
+        return ".mp4"
+    return ".webm" if data[:4] == b"\x1a\x45\xdf\xa3" else None
+
+
+def save_video(data: bytes) -> None:
+    if len(data) > MAX_VIDEO:
+        raise ValueError("背景の動画は 40 MB までです")
+    for p in DATA_DIR.glob("board_bg.*"):
+        p.unlink(missing_ok=True)
+    (DATA_DIR / f"board_bg{video_ext(data)}").write_bytes(data)
+
+
+def clean_look(d: Any) -> dict[str, Any]:
+    """知らない項目や範囲の外の値は、もとの値に戻す。"""
+    out = dict(LOOK)
+    if not isinstance(d, dict):
+        return out
+    for k, n in (("who", 24), ("bio", 60)):
+        out[k] = re.sub(r"\s+", " ", str(d.get(k) or "")).strip()[:n]
+    if d.get("scene") in SCENES:
+        out["scene"] = d["scene"]
+    out["skin"] = "glass" if d.get("skin") == "glass" else "plain"
+    out["move"] = d.get("move") is not False
+    if re.fullmatch(r"#[0-9a-fA-F]{6}", str(d.get("color") or "")):
+        out["color"] = d["color"].lower()
+    for k, top in (("dim", 90), ("panel", 100), ("x", 100), ("y", 100)):
+        v = d.get(k)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v:
+            out[k] = round(max(0, min(top, v)))
+    return out
+
+
+def set_look(patch: dict[str, Any]) -> None:
+    with _lock:
+        d = _load()
+        d["look"] = clean_look({**d["look"], **patch})
+        _save(d)
 
 
 MANUAL = ("title", "artist", "album")  # ライブラリにない曲（手で足した曲・#120）が持つ項目。track_id は "m-" で始まる
@@ -106,7 +158,10 @@ def view(tracks: list[dict[str, Any]] | None = None) -> dict[str, Any]:
             tags[t] = tags.get(t, 0) + 1
         artists[i["artist"]] = artists.get(i["artist"], 0) + 1
     a = avatar_path()
-    return {"name": d["name"], "avatar": int(a.stat().st_mtime) if a else None, "items": items, "tags": tags, "artists": artists,
+    logo, bg = image_path("logo"), image_path("bg")
+    return {"name": d["name"], "look": d["look"], "logo": logo.stat().st_mtime_ns // 1_000_000 if logo else None,
+            "bg": bg.stat().st_mtime_ns // 1_000_000 if bg else None, "bg_video": bool(bg and bg.suffix in (".mp4", ".webm")),
+            "avatar": a.stat().st_mtime_ns // 1_000_000 if a else None, "items": items, "tags": tags, "artists": artists,
             "today": today(items)}
 
 

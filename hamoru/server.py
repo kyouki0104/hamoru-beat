@@ -1088,7 +1088,8 @@ def put_sections(track_id: str, body: Sections) -> dict:
 
 
 class BoardName(BaseModel):
-    name: str
+    name: str | None = None
+    look: dict[str, Any] | None = None  # 右側のパネル（#123）
 
 
 class BoardItems(BaseModel):
@@ -1125,7 +1126,10 @@ def get_board() -> dict:
 
 @app.patch("/api/board")
 def name_board(body: BoardName) -> dict:
-    board.rename(body.name)
+    if body.name is not None:
+        board.rename(body.name)
+    if body.look is not None:
+        board.set_look(body.look)
     return board.view()
 
 
@@ -1198,6 +1202,39 @@ def board_avatar() -> FileResponse:
 @app.post("/api/board/avatar")
 async def set_board_avatar(file: UploadFile = File(...)) -> dict:
     stage.save_image("board_avatar", await file.read(match.MAX_COVER_BYTES + 1))
+    return board.view()
+
+
+def _board_kind(kind: str) -> str:
+    if kind not in board.IMAGES:
+        raise HTTPException(404)
+    return f"board_{kind}"
+
+
+@app.get("/api/board/image/{kind}")
+def board_image(kind: str) -> FileResponse:
+    p = stage.image(_board_kind(kind))
+    if not p:
+        raise HTTPException(404)
+    return FileResponse(p, headers={"Cache-Control": "no-cache"})
+
+
+@app.post("/api/board/image/{kind}")
+async def set_board_image(kind: str, file: UploadFile = File(...)) -> dict:
+    stem = _board_kind(kind)
+    data = await file.read(board.MAX_VIDEO + 1)
+    if kind == "bg" and board.video_ext(data):
+        _box(board.save_video, data)
+    else:
+        _box(stage.save_image, stem, data)
+    return board.view()
+
+
+@app.delete("/api/board/image/{kind}")
+def drop_board_image(kind: str) -> dict:
+    stage.drop_image(_board_kind(kind))
+    if kind == "bg":
+        board.set_look({"scene": "sky"})
     return board.view()
 
 

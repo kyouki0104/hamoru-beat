@@ -145,3 +145,17 @@ def test_paste_many():
     r = client.post("/api/board/manual/many", json={"songs": songs, "tags": ["流行"]}).json()
     assert len(r["items"]) == 300 and [i["title"] for i in r["items"][:2]] == ["曲0", "曲1"]
     assert len(client.post("/api/board/manual/many", json={"songs": songs[:5]}).json()["items"]) == 300
+
+
+def test_board_look():  # 右側のパネル（#123）
+    v = client.patch("/api/board", json={"look": {"who": " 遊 ", "bio": "a\nb" + "x" * 99, "scene": "dusk", "color": "#FF00aa", "dim": 500}}).json()["look"]
+    assert (v["who"], v["scene"], v["color"], v["dim"], len(v["bio"])) == ("遊", "dusk", "#ff00aa", 90, 60)
+    v = client.patch("/api/board", json={"look": {"scene": "../x", "color": "red;}", "x": "a", "skin": 3}, "name": "歌"}).json()
+    assert v["name"] == "歌" and v["look"]["scene"] == "sky" and v["look"]["color"] == "" and v["look"]["x"] == 50 and v["look"]["who"] == "遊"
+    png, mp4 = b"\x89PNG\r\n\x1a\n" + b"0" * 20, b"\0\0\0\x18ftypmp42" + b"0" * 20
+    send = lambda k, d: client.post(f"/api/board/image/{k}", files={"file": ("a", d)})  # noqa: E731
+    assert send("logo", png).json()["logo"] and send("bg", mp4).json()["bg_video"] is True
+    assert send("bg", png).json()["bg_video"] is False and len(list(board.DATA_DIR.glob("board_bg.*"))) == 1
+    assert send("logo", mp4).status_code == 400 and send("live", png).status_code == 404
+    assert client.get("/api/board/image/bg").content == png
+    assert client.delete("/api/board/image/bg").json()["bg"] is None and client.delete("/api/board/image/logo").json()["logo"] is None
