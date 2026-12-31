@@ -1762,5 +1762,17 @@ window.HAMORU_V2 = {
   "这台电脑不能录制视频，请保存图片": ["この PC では動画を作れません。画像で保存してください", "This PC can't record video. Save an image instead"],
   "这首歌还没有伴奏，先在「添加歌曲」里导入": ["この曲はまだ伴奏がありません。先に取り込んでください", "This song has no backing yet. Import it first"],
   "降半音": ["半音下げる", "Down a semitone"],
-  "黑胶": ["レコード", "Vinyl"]
+  "黑胶": ["レコード", "Vinyl"],
+  "全选（{0}）": ["すべて選ぶ（{0}）", "Select all ({0})"],
+  "按曲库分类筛选": ["ライブラリの分類でしぼる", "Filter by library category"],
+  "全部分类": ["すべての分類", "All categories"],
+  "粘贴歌名列表": ["曲名の一覧を貼り付け", "Paste a song list"],
+  "这个分类里没有可以加的歌。": ["この分類に追加できる曲はありません。", "Nothing left to add in this category."],
+  "一行一首，歌手可以不写。曲库里有的会直接用曲库里的，没有的只放歌名。": ["1 行に 1 曲。アーティストは省けます。ライブラリにある曲はそれを使い、ない曲は曲名だけ入ります。", "One song per line; the artist is optional. Songs in your library are linked, others are added by title."],
+  "歌名列表": ["曲名の一覧", "Song list"],
+  "歌名 - 歌手": ["曲名 - アーティスト", "Title - Artist"],
+  "全部加入": ["すべて追加", "Add all"],
+  "请先粘贴歌名": ["先に曲名を貼り付けてください", "Paste some titles first"],
+  "这些歌都已经在歌单里": ["どの曲ももう歌リストに入っています", "These songs are already in your list"],
+  "加入私人歌单": ["マイ歌リストに追加", "Add to song list"]
 };

@@ -1139,6 +1139,22 @@ def board_manual(body: BoardManual) -> dict:
     return {"track_id": _box(board.add_manual, body.title, body.artist, body.tags), **board.view()}
 
 
+class BoardSong(BaseModel):
+    title: str
+    artist: str = ""
+
+
+class BoardMany(BaseModel):
+    songs: list[BoardSong] = Field(max_length=1000)
+    tags: list[str] = []
+
+
+@app.post("/api/board/manual/many")
+def board_manual_many(body: BoardMany) -> dict:
+    board.add_manual_many([(s.title, s.artist) for s in body.songs], body.tags)
+    return board.view()
+
+
 @app.patch("/api/board/items")
 def board_edit(body: BoardItems) -> dict:
     board.edit(body.track_ids, body.model_dump(exclude={"track_ids"}))

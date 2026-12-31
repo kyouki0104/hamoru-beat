@@ -138,3 +138,10 @@ def test_take_keeps_the_key_it_was_sung_in(tmp_path):
     x = recorder.backing_mix(i, 1.0, 3.5, SR, -3)
     assert len(x) == int(2.5 * SR) and abs(peak_hz(x) - 440 * 2 ** (-3 / 12)) < 6
     assert abs(peak_hz(recorder.backing_mix(i, 1.0, 3.5, SR)) - 440) < 2
+
+
+def test_paste_many():
+    songs = [{"title": f"曲{n}", "artist": "A"} for n in range(300)] + [{"title": "曲0", "artist": "A"}, {"title": " "}]
+    r = client.post("/api/board/manual/many", json={"songs": songs, "tags": ["流行"]}).json()
+    assert len(r["items"]) == 300 and [i["title"] for i in r["items"][:2]] == ["曲0", "曲1"]
+    assert len(client.post("/api/board/manual/many", json={"songs": songs[:5]}).json()["items"]) == 300

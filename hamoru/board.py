@@ -63,18 +63,27 @@ def is_manual(track_id: str) -> bool:
 
 def add_manual(title: str, artist: str = "", tags: list[str] | None = None) -> str:
     """まだ伴奏のない曲を、曲名だけで歌単に入れる。同じ曲があれば、それを返す。"""
-    title, artist = title.strip()[:120], artist.strip()[:120]
-    if not title:
+    if not title.strip():
         raise ValueError("曲名を入れてください")
+    return add_manual_many([(title, artist)], tags)[0]
+
+
+def add_manual_many(songs: list[tuple[str, str]], tags: list[str] | None = None) -> list[str]:
+    """貼り付けた一覧をまとめて入れる（#121）。空の曲名は飛ばす。"""
     with _lock:
         d = _load()
-        for i in d["items"]:
-            if is_manual(i["track_id"]) and (i.get("title"), i.get("artist", "")) == (title, artist):
-                return i["track_id"]
-        tid = "m-" + uuid.uuid4().hex[:12]
-        d["items"].append({"track_id": tid, "title": title, "artist": artist, "tags": clean_tags(tags or []), "added_at": time.time()})
+        have = {(i.get("title"), i.get("artist", "")): i["track_id"] for i in d["items"] if is_manual(i["track_id"])}
+        out = []
+        for title, artist in songs:
+            key = (title.strip()[:120], artist.strip()[:120])
+            if not key[0]:
+                continue
+            if key not in have:
+                have[key] = "m-" + uuid.uuid4().hex[:12]
+                d["items"].append({"track_id": have[key], "title": key[0], "artist": key[1], "tags": clean_tags(tags or []), "added_at": time.time()})
+            out.append(have[key])
         _save(d)
-        return tid
+        return out
 
 
 def view(tracks: list[dict[str, Any]] | None = None) -> dict[str, Any]:
