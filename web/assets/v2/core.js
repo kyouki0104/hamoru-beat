@@ -1,6 +1,7 @@
 /* 共用：图形、小控件、当前歌曲的歌词。数据由 api.js 从后端取来填进这里。 */
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const mm2 = s => mmss(s).padStart(5, "0");
+const wave = f => (...a) => { f(...a).catch(e => { toast(e.message); if (!e.api && !e.net) logErr(e); }); return 1; };   // 要等后端的动作
 const mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const secDef = [];   // 和声段落：[名字, 开始秒, 结束秒]
 const scene = b => { if (NEW[b]) return `<div class="scene">${NEW[b]}</div>`;

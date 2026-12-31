@@ -241,15 +241,19 @@ def takes() -> list[dict[str, Any]]:
     return sorted(out, key=lambda t: t["created_at"], reverse=True)
 
 
-def backing_mix(track_id: str, begin: float, end: float, sr: int) -> np.ndarray:
+def backing_mix(track_id: str, begin: float, end: float, sr: int, key: int = 0) -> np.ndarray:
     """録音に添える伴奏。伴奏＋ハモリ（区間のオン・オフどおり）。原唱は入れない。"""
+    tuned: dict[str, np.ndarray] = {}
+    if key:  # 歌ったときと同じ切り方になるように、再生と同じく全部のトラックをまとめて変える
+        ps = {s: p for s in library.read_meta(track_id).get("stems", []) if (p := library.stem_path(track_id, s)).exists()}
+        tuned = player.stretch(player._read_all(ps, sr), 1.0, sr, key)
     n = round((end - begin) * sr)
     out = np.zeros((n, 2), dtype="float32")
     for s in ("inst", "backing"):
         p = library.stem_path(track_id, s)
         if not p.exists():
             continue
-        x = player._read_stem(p, sr)[round(begin * sr): round(begin * sr) + n]
+        x = (tuned[s] if s in tuned else player._read_stem(p, sr))[round(begin * sr): round(begin * sr) + n]
         if s == "backing":
             g = np.ones(len(x), dtype="float32")
             for sec in library.read_meta(track_id).get("harmony_sections") or []:
@@ -276,14 +280,14 @@ def finish(folder: Path, st: dict[str, Any], epochs: list[dict[str, Any]], marks
     sf.write(folder / "voice.wav", voice, sr, subtype="PCM_24")
     warn = st.get("warn", "")
     try:
-        inst = backing_mix(st["track_id"], begin, end, sr)
+        inst = backing_mix(st["track_id"], begin, end, sr, st.get("key", 0))
         top = float(np.abs(inst).max()) if inst.size else 0
         sf.write(folder / "inst.wav", inst / top if top > 1 else inst, sr, subtype="PCM_24")
     except Exception:  # noqa: BLE001  曲が消されていても、声は残す
         log.exception("伴奏の書き出し")
         inst, warn = np.zeros((0, 2)), warn or "伴奏を書き出せませんでした"
     take = {"id": folder.name, "track_id": st["track_id"], "title": st["title"], "artist": st["artist"], "created_at": st["created_at"],
-            "begin": round(begin, 3), "end": round(end, 3), "duration": round(end - begin, 3), "whole": st["whole"], "sr": sr,
+            "begin": round(begin, 3), "end": round(end, 3), "duration": round(end - begin, 3), "whole": st["whole"], "sr": sr, "key": st.get("key", 0),
             "channels": st["ch"], "voice_db": _db(voice), "inst_db": _db(inst), "warn": warn, "clean": False,
             "mix": {"voice": 0.8, "inst": 0.75, "voice_muted": False, "inst_muted": False, "align_ms": 0}}
     _write(take)
@@ -401,6 +405,7 @@ class Recorder:
                 self.engine.seek(0)
             elif not self.box.open(track_id, play=False):
                 raise jukebox.NoTrack("曲が見つかりません")
+            self.engine.set_loop()  # 録音中は A-B リピートをしない
             self.box._want()
             self.engine.set_tight(True)
             self.engine._ensure_stream()
@@ -414,7 +419,7 @@ class Recorder:
             self.folder.mkdir(parents=True)
             self.st = {"track_id": track_id, "title": meta.get("title", ""), "artist": meta.get("artist", ""), "created_at": time.time(),
                        "begin": begin, "end": end, "whole": begin <= 0 and end >= total - 0.5, "sr": sr, "ch": self.mic.out_ch,
-                       "offset_ms": p["offset_ms"]}
+                       "offset_ms": p["offset_ms"], "key": self.engine.key}
             self.mic.clipped, self.mic.monitor, self.message = False, p["monitor"], ""
             self.engine.mic = self.mic.play_back
             for s in library.STEM_NAMES:

@@ -374,3 +374,8 @@ img.cover{object-fit:cover}.amz{font-size:11.5px;color:var(--mist);margin-left:8
 :root:is(:lang(ja),:lang(en)) .lyt .four .btn{font-size:11.5px;padding:0 3px;gap:3px;white-space:nowrap}
 :root:is(:lang(ja),:lang(en)) .mx{grid-template-columns:40px 54px 20px minmax(0,1fr) 44px}:root:is(:lang(ja),:lang(en)) .mx b{font-size:12px;white-space:nowrap}:root:is(:lang(ja),:lang(en)) .mx b small{font-size:10px}
 :root:is(:lang(ja),:lang(en)) .setp nav>button{padding:0 6px 0 8px;gap:8px;font-size:13px;text-align:left;white-space:nowrap}
+/* 倍速弹层下面的升降调、A-B 循环；歌单分享图（DEVLOG #120） */
+.pp-pop.rate{width:112px;justify-items:stretch}.pp-pop.rate>button{width:100%}.pp-pop.rate .ktl{display:grid;gap:3px;justify-items:center;margin-top:5px;padding-top:7px;border-top:1px solid var(--line);width:100%}.ktl .row{gap:2px}.ktl small{font-size:11px;color:var(--mist)}.pp-pop.rate .ktl button{width:32px;height:28px}
+.shp.px{width:270px;height:480px}.shp.px canvas{display:block;width:100%;height:100%}.shh .seg{margin-right:6px}.bman{border-top:1px solid var(--line);padding-top:10px;margin-top:4px}.bman small{display:block}
+@media(max-width:620px){.shh{flex-wrap:wrap}.shh h2{white-space:nowrap}.shh .seg{order:3;margin:0}}
+.shr label small{font-weight:400}

@@ -12,6 +12,7 @@ import random
 import re
 import threading
 import time
+import uuid
 from collections import deque
 from typing import Any
 
@@ -53,6 +54,29 @@ def avatar_path():  # noqa: ANN201
     return next(iter(DATA_DIR.glob("board_avatar.*")), None)
 
 
+MANUAL = ("title", "artist", "album")  # ライブラリにない曲（手で足した曲・#120）が持つ項目。track_id は "m-" で始まる
+
+
+def is_manual(track_id: str) -> bool:
+    return str(track_id).startswith("m-")
+
+
+def add_manual(title: str, artist: str = "", tags: list[str] | None = None) -> str:
+    """まだ伴奏のない曲を、曲名だけで歌単に入れる。同じ曲があれば、それを返す。"""
+    title, artist = title.strip()[:120], artist.strip()[:120]
+    if not title:
+        raise ValueError("曲名を入れてください")
+    with _lock:
+        d = _load()
+        for i in d["items"]:
+            if is_manual(i["track_id"]) and (i.get("title"), i.get("artist", "")) == (title, artist):
+                return i["track_id"]
+        tid = "m-" + uuid.uuid4().hex[:12]
+        d["items"].append({"track_id": tid, "title": title, "artist": artist, "tags": clean_tags(tags or []), "added_at": time.time()})
+        _save(d)
+        return tid
+
+
 def view(tracks: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """画面に渡す形。ライブラリから消えた曲は出さない。"""
     by = {t["id"]: t for t in (tracks if tracks is not None else library.list_tracks())}
@@ -60,12 +84,12 @@ def view(tracks: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         d = _load()
     items = []
     for i in d["items"]:
-        t = by.get(i["track_id"])
+        t = {**{f: i.get(f, "") for f in MANUAL}, "status": "manual"} if is_manual(i["track_id"]) else by.get(i["track_id"])
         if t:
             items.append({"track_id": i["track_id"], "tags": i.get("tags", []), "note": i.get("note", ""), "added_at": i.get("added_at", 0),
                           **{f: bool(i.get(f)) for f in FLAGS}, "title": t.get("title", ""), "artist": t.get("artist", ""),
                           "album": t.get("album", ""), "has_cover": bool(t.get("has_cover")), "duration": t.get("duration"),
-                          "status": t.get("status", "done")})
+                          "status": t.get("status", "done"), "manual": is_manual(i["track_id"])})
     tags: dict[str, int] = {}
     artists: dict[str, int] = {}
     for i in items:
@@ -79,7 +103,7 @@ def view(tracks: list[dict[str, Any]] | None = None) -> dict[str, Any]:
 
 def today(items: list[dict[str, Any]], day: datetime.date | None = None) -> str | None:
     """今日のおすすめ。同じ日は同じ曲。おすすめの印がなければ全部から。"""
-    pool = [i for i in items if i["rec"] and not i["hide"]] or [i for i in items if not i["hide"]]
+    pool = [i for i in items if i["rec"] and not i["hide"]] or [i for i in items if not i["hide"] and not i.get("manual")]
     if not pool:
         return None
     return pool[(day or datetime.date.today()).toordinal() % len(pool)]["track_id"]
@@ -121,6 +145,10 @@ def edit(track_ids: list[str], patch: dict[str, Any]) -> None:
                         i[f] = bool(patch[f])
                 if patch.get("tags") is not None:
                     i["tags"] = clean_tags(patch["tags"])
+                if is_manual(i["track_id"]):
+                    for f in MANUAL:
+                        if patch.get(f) is not None and (f != "title" or str(patch[f]).strip()):
+                            i[f] = str(patch[f]).strip()[:120]
                 if patch.get("note") is not None:
                     i["note"] = str(patch["note"]).strip()[:200]
         _save(d)

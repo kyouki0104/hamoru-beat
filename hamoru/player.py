@@ -179,8 +179,8 @@ def _native_rate(paths: dict[str, Path]) -> int:
         return 0
 
 
-def _stamp(paths: dict[str, Path], sr: int, k: float) -> tuple:
-    return (sr, k, tuple((s, str(p), p.stat().st_mtime_ns) for s, p in sorted(paths.items())))
+def _stamp(paths: dict[str, Path], sr: int, k: float, key: int = 0) -> tuple:
+    return (sr, k, key, tuple((s, str(p), p.stat().st_mtime_ns) for s, p in sorted(paths.items())))
 
 
 class Engine:
@@ -218,6 +218,9 @@ class Engine:
         self.want = {"device": "", "exclusive": False}
         self.rate = 1.0  # 選んだ速さ。k は今の stems に掛かっている速さ（録音の試聴では 1 のまま・v2.1）
         self.k = 1.0
+        self.key = 0  # いまの stems に掛かっているキー（半音）。曲ごとに決める（#120）
+        self.want_key = 0
+        self.loop: tuple[float, float] | None = None  # A-B リピート（曲の秒・#120）
         self.tight = False  # 録音・マイクの返しでは、遅れを小さくする
         self.native = 0  # いまの曲の元の標本化周波数（排他モードでは、まずこれで開く）
         self.gain = 1.0  # 音割れ防止の、いまの倍率
@@ -355,7 +358,7 @@ class Engine:
 
     # ---------- 曲 ----------
     def load(self, track_id: str, stem_paths: dict[str, Path], levels: dict | None = None,
-             muted: dict | None = None) -> dict:
+             muted: dict | None = None, key: int = 0) -> dict:
         with self.lock:
             self._load_no += 1
             no = self._load_no
@@ -374,17 +377,17 @@ class Engine:
         k = 1.0 if ":" in track_id else self.rate
         with self.lock:
             nxt, self._next = self._next, None
-        if nxt and nxt[0] == _stamp(stem_paths, sr, k):
+        if nxt and nxt[0] == _stamp(stem_paths, sr, k, key):
             stems = nxt[1]
         else:
             nxt = None
-            stems = stretch(_read_all(stem_paths, sr), k, sr)
+            stems = stretch(_read_all(stem_paths, sr), k, sr, key)
         with self.lock:
             if no != self._load_no:  # あとから別の曲が選ばれた
                 return self.status()
             if sr != self.sr:  # 読んでいる間に出力の速さが変わった
-                stems = stretch(_read_all(stem_paths, self.sr), k, self.sr)
-            self.track_id, self.k = track_id, k
+                stems = stretch(_read_all(stem_paths, self.sr), k, self.sr, key)
+            self.track_id, self.k, self.key, self.want_key, self.loop = track_id, k, key, key, None
             self.sections, self.shift, self.epochs = [], {}, []
             self._paths = dict(stem_paths)
             self.stems = stems
@@ -397,22 +400,22 @@ class Engine:
             self.peaks = {}
         return self.status()
 
-    def prefetch(self, stem_paths: dict[str, Path]) -> None:
+    def prefetch(self, stem_paths: dict[str, Path], key: int = 0) -> None:
         """次の曲を先に読んでおく。終わったらすぐ次が鳴る。"""
         sr, k = self.sr, self.rate
         if self.mode == "exclusive" and _native_rate(stem_paths) not in (sr, *self._refused):
             return  # 出し方が変わる曲は、開き直してから読む
-        stamp = _stamp(stem_paths, sr, k)
+        stamp = _stamp(stem_paths, sr, k, key)
         if self._next and self._next[0] == stamp:
             return
         self._next = None
-        stems = stretch(_read_all(stem_paths, sr), k, sr)
+        stems = stretch(_read_all(stem_paths, sr), k, sr, key)
         with self.lock:
             self._next = (stamp, stems)
 
     def _reload_locked(self, sec: float) -> None:
         paths = getattr(self, "_paths", {})
-        self.stems = stretch(_read_all(paths, self.sr), self.k, self.sr)
+        self.stems = stretch(_read_all(paths, self.sr), self.k, self.sr, self.key)
         self.length = max((len(a) for a in self.stems.values()), default=0)
         self.pos = min(self.length, int(sec / self.k * self.sr))
 
@@ -421,15 +424,30 @@ class Engine:
         rate = round(max(0.5, min(2.0, float(rate))), 2)
         with self.lock:
             self.rate = rate
-            tid, paths, sr, no = self.track_id, dict(getattr(self, "_paths", {})), self.sr, self._load_no
-            if not self.stems or self.k == rate or ":" in (tid or ""):
+            if ":" in (self.track_id or ""):
                 return self.status()
-        stems = stretch(_read_all(paths, sr), rate, sr)
+        return self._retune(rate, self.want_key)
+
+    def set_key(self, key: int) -> dict:
+        """いまの曲のキーを変える（半音）。速さと同じく、できあがったところで切り替える。"""
         with self.lock:
-            if no != self._load_no or sr != self.sr or self.rate != rate:  # その間に曲や速さが替わった
+            if ":" in (self.track_id or ""):
+                return self.status()
+            self.want_key = max(-12, min(12, int(key)))
+        return self._retune(self.rate, self.want_key)  # 速さを変えている途中でも、両方がそろう
+
+    def _retune(self, rate: float, key: int) -> dict:
+        with self.lock:
+            self._tune_no = tune = getattr(self, "_tune_no", 0) + 1
+            paths, sr, no = dict(getattr(self, "_paths", {})), self.sr, self._load_no
+            if not self.stems or (self.k, self.key) == (rate, key):
+                return self.status()
+        stems = stretch(_read_all(paths, sr), rate, sr, key)
+        with self.lock:
+            if no != self._load_no or sr != self.sr or tune != self._tune_no:  # その間に曲や速さが替わった
                 return self.status()
             f = self.k / rate
-            self.stems, self.k = stems, rate
+            self.stems, self.k, self.key = stems, rate, key
             self.length = max((len(a) for a in stems.values()), default=0)
             self.pos = min(self.length, int(self.pos * f))
             if self.pending_seek is not None:
@@ -472,6 +490,20 @@ class Engine:
             else:
                 self.pos = target
             self.ended = False
+        return self.status()
+
+    def set_loop(self, a: float | None = None, b: float | None = None) -> dict:
+        """A-B リピート。B を通ったら A に戻る。両方なければやめる。"""
+        with self.lock:
+            if a is None or b is None or not self.length:
+                self.loop = None
+            else:
+                a, b = max(0.0, float(a)), min(float(b), self.length / self.sr * self.k - 0.05)  # 曲の最後まで行くと「終わり」になる
+                if b - a < 1.0:
+                    raise ValueError("A と B は 1 秒以上あけてください")
+                self.loop = (a, b)
+                if self.playing and self.pos >= int(b / self.k * self.sr):  # B は「いま」押すので、もう過ぎている
+                    self.pending_seek, self.fade_target = int(a / self.k * self.sr), 0.0
         return self.status()
 
     def _target_gain(self, s: str, pos: int | None = None) -> float:
@@ -573,6 +605,10 @@ class Engine:
         self.peaks = peaks
         self.fade = float(ramp[-1])
         self.pos = min(b, self.length)
+        if self.loop and self.playing and self.pending_seek is None and self.fade_target > 0:
+            e = int(self.loop[1] / self.k * self.sr)
+            if a < e <= self.pos:  # B を通ったときだけ。B より後ろへ自分で移ったら戻さない
+                self.pending_seek, self.fade_target = int(self.loop[0] / self.k * self.sr), 0.0
         if self.fade <= 0.0 and self.fade_target <= 0.0:
             if self.pending_seek is not None:
                 self.pos, self.pending_seek = self.pending_seek, None
@@ -615,6 +651,8 @@ class Engine:
                 "time": max(0.0, t),
                 "duration": self.length / sr * self.k if self.length else 0.0,
                 "rate": self.rate,
+                "key": self.key,
+                "loop": list(self.loop) if self.loop else None,
                 "stems": list(self.stems),
                 "levels": {s: round(self.peaks.get(s, 0.0), 3) for s in self.stems},
                 "output": {"device": self.device_name, "mode": self.mode, "samplerate": sr,

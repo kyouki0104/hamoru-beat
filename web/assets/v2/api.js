@@ -34,7 +34,7 @@ const fillSong = t => {
   let id = byTid.get(t.id), s = songs[id];
   if (!s) { s = { id: songs.length, tid: t.id, like: false, cat: "", tags: [], n: 0, n7: 0, sec: 0, sec7: 0, last: 0 }; songs.push(s); byTid.set(t.id, s.id); MS.set(t.id, { like: false, cat: "" }); }
   const m = MS.get(t.id), take = (k, v) => { if (m[k] === undefined || s[k] === m[k]) s[k] = v; m[k] = v; };
-  take("t", t.title || "未命名"); take("a", t.artist || ""); take("al", t.album || ""); take("off", -(t.lyric_offset || 0) || 0);
+  take("t", t.title || "未命名"); take("a", t.artist || ""); take("al", t.album || ""); take("off", -(t.lyric_offset || 0) || 0); take("ks", t.key_shift || 0);
   const st = t.stems || [];
   Object.assign(s, { d: t.duration || 0, cov: t.has_cover ? 1 : 0, rev: t.cover_rev || 0, store: t.has_cover && /^https:\/\//.test(t.cover_store_url || "") ? t.cover_store_url : "", ly: t.has_lyrics ? 1 : 0, plain: !!t.has_plain_lyrics, raw: !!t.raw, stems: st.length,
     has: { lead: st.includes("lead"), harm: st.includes("backing"), inst: st.includes("inst") }, type: t.raw ? "未分离" : st.includes("lead") ? "伴奏＋人声" : "伴奏", cal: !!t.calibrated, al0: t.align?.status || "", alp: t.align?.progress || 0, at: t.created_at || 0, gone: false });
@@ -76,7 +76,7 @@ let lyWs = null; const relayLy = (d, s) => { const go = () => { lyWs.send(JSON.s
 
 /* ---------- 原唱的音高 ---------- */
 let pitchMid = 60, sungAt = [];
-let pitchDone = null; const pitchLoad = async s => { sungAt = []; pitchDone = null; if (!s.has?.lead) return; const d = await api(`/api/tracks/${s.tid}/pitch`).catch(() => null); if (!d || cur() !== s) return; notes.length = 0; let st = -1, v = 0, n = 0; const end = i => { if (st >= 0 && (i - st) * d.hop > .09) notes.push({ a: st * d.hop, b: i * d.hop, n: v / n }); st = -1; };
+let pitchDone = null; const pitchLoad = async s => { sungAt = []; pitchDone = null; if (!s.has?.lead) return; const d = await api(`/api/tracks/${s.tid}/pitch`).catch(() => null); if (!d || cur() !== s) return; notes.length = 0; let st = -1, v = 0, n = 0; const end = i => { if (st >= 0 && (i - st) * d.hop > .09) notes.push({ a: st * d.hop, b: i * d.hop, n: v / n + (s.ks || 0) }); st = -1; };
   d.midi.forEach((m, i) => { if (m === null || m === undefined || !(m > 0)) return end(i); if (st >= 0 && Math.abs(m - v / n) > .7) end(i); if (st < 0) { st = i; v = n = 0; } v += m; n++; }); end(d.midi.length); const o = notes.map(x => x.n).sort((a, b) => a - b); pitchMid = o.length ? o[o.length >> 1] : 60; pitchDone = s; draw(); };
 const PX = 62, ny = n => 112 - (n - pitchMid) * 7, nm = n => NN[(Math.round(n) % 12 + 12) % 12] + (Math.floor(Math.round(n) / 12) - 1);
 const pitchSvg = (id, fit) => notes.length || S.pmicOn || S.recOpen ? `<svg viewBox="0 0 900 220" preserveAspectRatio="${fit ? "none" : "xMidYMid slice"}" role="img" aria-label="音高图，横条是原唱，线是你唱的"><g id="${id}">${notes.map(o => `<rect x="${(o.a * PX).toFixed(1)}" y="${ny(o.n).toFixed(1)}" width="${((o.b - o.a) * PX).toFixed(1)}" height="${fit ? S.pl1 * 220 / S.ph1 : S.pl1}" rx="${S.pl1 / 2}" fill="${S.pc1}"/>`).join("")}<path id="${id}p" fill="none" stroke="${S.pc2}" stroke-width="${S.pw1}" ${fit ? `vector-effect="non-scaling-stroke"` : ""}/></g><path d="M${fit ? 150 : 330} 0V220" stroke="${S.pc3}" ${fit ? `vector-effect="non-scaling-stroke" stroke-width="2"` : ""}/></svg><div class="pnow"><small>现在的音高</small><b id="${id}n">–</b></div>` : `<p class="pnl">${cur().has?.lead && pitchDone === cur() ? "这条人声里没有找到清楚的旋律；打开跟唱可以看自己的音高。" : cur().has?.lead ? "正在读取原唱的音高，第一次要等一会儿…" : "这首歌没有原唱分轨，看不到旋律；打开跟唱可以看自己的音高。"}</p>`;
@@ -103,8 +103,9 @@ function take(st) {
   for (const [k, b] of Object.entries(STEM)) { ch += keep("v" + k, Math.round((pr.levels[b] ?? 1) * 100)); ch += keep(k, !pr.muted[b]); }
   const q = st.queue.map(t => byTid.get(t)).filter(i => i !== undefined); if (JSON.stringify(S.queue) === M.queue || M.queue === undefined) { if (JSON.stringify(q) !== M.queue) { S.queue = q; M.queue = JSON.stringify(q); ch = 1; } }
   if (tid?.startsWith("take:")) { takeOn = tid; if (S.mp === M.mp && S.mp !== st.playing) { S.mp = M.mp = st.playing; ch = 1; } if (st.duration && !(holding && document.activeElement?.id === "mxs")) S.mpos = MP.last = Math.round(st.time / st.duration * 1000); E.tid = tid; return ch; }
+  { const j = JSON.stringify(st.loop || null); if (JSON.stringify(S.ab) !== j) { S.ab = st.loop || null; ch = 1; } }
   takeOn = ""; if (recBusy()) { E.tid = tid; clock(st); S.play = M.play = st.playing; return ch; }
-  if (tid !== E.tid) { E.tid = tid; if (tid && S.cur === M.cur) { const i = byTid.get(tid); if (i === undefined) tracksLoad(1); else if (i !== S.cur) { S.cur = M.cur = i; S.recent = [i, ...S.recent.filter(x => x !== i)].slice(0, 6); lyCheck(); setTimeout(playsLoad, 400); } ch = 1; } clock(st); S.p = lastP = cur().d ? Math.min(1, st.time / cur().d) : 0; }
+  if (tid !== E.tid) { E.tid = tid; S.abA = null; if (tid && S.cur === M.cur) { const i = byTid.get(tid); if (i === undefined) tracksLoad(1); else if (i !== S.cur) { S.cur = M.cur = i; S.recent = [i, ...S.recent.filter(x => x !== i)].slice(0, 6); lyCheck(); setTimeout(playsLoad, 400); } ch = 1; } clock(st); S.p = lastP = cur().d ? Math.min(1, st.time / cur().d) : 0; }
   if (S.play === M.play && S.play !== st.playing) { S.play = M.play = st.playing; ch = 1; }
   if (E.run !== st.playing || Math.abs(nowT() - st.time) > .2) clock(st); else E.rate = st.rate || 1; return ch;
 }
@@ -112,7 +113,7 @@ let busy = false, polling = false;
 async function poll() { if (busy || polling || document.hidden && !E.run) return; polling = true; const q = sent; try { const st = await api("/api/player"); if (q === sent && !busy && S.cur === M.cur && take(st)) draw(); S.offline = 0; } catch (e) { if (!S.offline) { S.offline = 1; toast(e.message); } } polling = false; }
 
 /* ---------- 画面 → 后端 ---------- */
-const VK = "side hm hs hfs hv hr accent dark bg bgk plist lytool ppos psty pc1 pc2 pc3 pw1 pl1 ph1 lfs lcol lfont lay ruby zh mix pitch pmic spd glow gap dim tools fmt wl wr wpit wbig pans preset mixSafe mixDir mfmt simple sdev sq smode flow msel mmore sexp spre spres same auto cover2 sepCat inlib guide irun icat calm low cvm cvs autofull dockfx scale dbl vstep dprev dmore hiddenToo bsort lside lset kmore tab guided oldNo skipOld shT shB shC shDraw shNote".split(" ");
+const VK = "side hm hs hfs hv hr accent dark bg bgk plist lytool ppos psty pc1 pc2 pc3 pw1 pl1 ph1 lfs lcol lfont lay ruby zh mix pitch pmic spd glow gap dim tools fmt wl wr wpit wbig pans preset mixSafe mixDir mfmt simple sdev sq smode flow msel mmore sexp spre spres same auto cover2 sepCat inlib guide irun icat calm low cvm cvs autofull dockfx scale dbl vstep dprev dmore hiddenToo bsort lside lset kmore tab guided oldNo skipOld shT shB shC shDraw shNote pxL pxS pxG pxU pxA pxN pxD".split(" ");
 const uiBag = () => ({ view: Object.fromEntries(VK.map(k => [k, S[k]])), likes: songs.filter(s => s.like && !s.gone).map(s => s.tid), order: ord.filter(i => songs[i] && !songs[i].gone).map(tidOf), catOrder: [...S.cats], names: Object.fromEntries(songs.filter(s => s.t0 && !s.gone).map(s => [s.tid, s.t0])), livePresets: { list: S.lsets, saved }, sepPre: SP });
 const SP = {};   // 分离预设：名字 → 设置
 const catId = {};
@@ -139,8 +140,8 @@ const SYNC = [
   async () => { const q = JSON.stringify(S.queue); if (q === M.queue) return; M.queue = q; sent++; await put("/api/queue", { track_ids: S.queue.map(tidOf) }); },
   /* 歌曲：删除、改名、偏移、分类 */
   async () => { const mv = {}; for (const s of songs) { const m = MS.get(s.tid); if (!m) continue; if (s.gone) { if (!m.gone) { m.gone = true; sent++; await del("/api/tracks/" + s.tid); } continue; }
-      const p = {}; if (s.t !== m.t) p.title = m.t = s.t; if (s.a !== m.a) p.artist = m.a = s.a; if (s.al !== m.al) p.album = m.al = s.al; if (s.off !== m.off) { m.off = s.off; p.lyric_offset = r2(-s.off); }
-      if (Object.keys(p).length) { sent++; await patch("/api/tracks/" + s.tid, p); if (p.lyric_offset !== undefined && lyRaw?.tid === s.tid) relayLy(lyRaw.src, s); }
+      const p = {}; if (s.t !== m.t) p.title = m.t = s.t; if (s.a !== m.a) p.artist = m.a = s.a; if (s.al !== m.al) p.album = m.al = s.al; if (s.off !== m.off) { m.off = s.off; p.lyric_offset = r2(-s.off); } if (s.ks !== m.ks) p.key_shift = m.ks = s.ks;
+      if (Object.keys(p).length) { sent++; await patch("/api/tracks/" + s.tid, p); if (p.key_shift !== undefined && s === cur()) pitchLoad(s); if (p.lyric_offset !== undefined && lyRaw?.tid === s.tid) relayLy(lyRaw.src, s); }
       if (s.cat !== m.cat) { const k = m.cat + "\n" + s.cat; (mv[k] ||= []).push(s.tid); m.cat = s.cat; } }
     for (const c of S.cats) if (!catId[c]) { sent++; catId[c] = (await post("/api/playlists", { name: c })).id; }
     for (const [k, ids] of Object.entries(mv)) { const [a, b] = k.split("\n"); sent++; await post("/api/playlists/move", { track_ids: ids, to: catId[b] || "", frm: catId[a] ? [catId[a]] : [] }); }
@@ -160,7 +161,14 @@ const SYNC = [
   async () => { const b = {}; if (S.rem !== M.rem) b.on = M.rem = S.rem; if (S.remR !== M.remR) b.volume = M.remR = S.remR; if (Object.keys(b).length) { remIn(await post("/api/remote", b)); draw(); } },
   async () => { await boardSync(); }, async () => { await mixSync(); }, async () => { await micSync(); },
 ];
-const loadCur = async s => { E.run = false; const p = S.p; sent++; const st = await post("/api/player/load", { track_id: s.tid, context: ctxList().map(tidOf) }); takeOn = ""; E.tid = s.tid; clock(st); M.play = false; if (cur() === s) { if (S.p * s.d > .05) { seekTo = S.p * s.d; E.t = seekTo; } lastP = S.p; } };
+Object.assign(A, {
+  key: d => { const s = cur(), n = +d.n; if (!s.tid) return toast("先从曲库里选一首歌"), 1; if (recBusy()) return toast("正在录音，先结束录音"), 1; const v = n ? Math.max(-12, Math.min(12, (s.ks || 0) + n)) : 0; if (v === (s.ks || 0)) return; s.ks = v; if (E.tid === s.tid) toast(v ? `正在换成 ${kn(v)} 个半音…` : "正在换回原调…"); },
+  abA: () => { if (E.tid !== cur().tid || !E.tid || recBusy()) return toast("先播放一首歌"), 1; S.abA = Math.max(0, nowT()); if (S.ab) { S.ab = null; wave(abSend)(); } },
+  abB: () => { if (S.abA === null) return toast("先按 A 设开头"), 1; const b = nowT(); if (b - S.abA < 1) return toast("结尾要比开头晚 1 秒以上"), 1; S.ab = [S.abA, b]; S.abA = null; return wave(abSend)(); },
+  abOff: () => { S.abA = null; if (S.ab) { S.ab = null; wave(abSend)(); } },
+});
+const abSend = async () => { sent++; const st = await post("/api/player/cmd", { action: "loop", time: S.ab?.[0], value: S.ab?.[1] }); S.ab = st.loop; render(); };
+const loadCur = async s => { E.run = false; S.ab = S.abA = null; const p = S.p; sent++; const st = await post("/api/player/load", { track_id: s.tid, context: ctxList().map(tidOf) }); takeOn = ""; E.tid = s.tid; clock(st); M.play = false; if (cur() === s) { if (S.p * s.d > .05) { seekTo = S.p * s.d; E.t = seekTo; } lastP = S.p; } };
 let ready = false, uiSig = {}, uiAt = 0;
 async function flush() {
   if (busy || !ready) return; busy = true;

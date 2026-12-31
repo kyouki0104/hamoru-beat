@@ -2,7 +2,6 @@
 const say1 = t => { toast(t); return 1; };
 const pickDir = async (start, act, title) => { if (S.host) return (await post("/api/pick/folder", { start: start || "" })).path; prompt2(title + "（粘贴文件夹地址）", act, start || "", {}, "例如 D:\\音乐"); return ""; };
 const pvDir = async () => (await post("/api/folder/check", { path: $("#pv").value.trim() })).path;
-const wave = f => (...a) => { f(...a).catch(e => { toast(e.message); if (!e.api && !e.net) logErr(e); }); return 1; };   // 要等后端的动作
 
 /* ---------- 歌词编辑 ---------- */
 const readText = async f => { const b = await f.arrayBuffer(); try { return new TextDecoder("utf-8", { fatal: true }).decode(b); } catch {} const a = new TextDecoder("gb18030").decode(b), j = new TextDecoder("shift_jis").decode(b), n = t => (t.match(/[ぁ-んァ-ヶ]/g) || []).length - (t.match(/\ufffd/g) || []).length * 5; return n(j) > n(a) ? j : a; };
@@ -62,10 +61,11 @@ Object.assign(A, {
 /* ---------- 混音 ---------- */
 const mixBag = () => ({ voice: S.mv / 100, inst: S.mi / 100, voice_muted: S.mvm, inst_muted: S.mim, align_ms: Math.round(S.al) });
 const mixLoad = i => { const m = S.takes[i][5].mix; Object.assign(S, { mv: Math.round(m.voice * 100), mi: Math.round(m.inst * 100), mvm: m.voice_muted, mim: m.inst_muted, al: m.align_ms }); S.preset = Object.keys(PRE).find(p => PRE[p][0] === S.mv && PRE[p][1] === S.mi) || ""; M.mix = JSON.stringify(mixBag()); M.mixId = S.takes[i][5].id; MP.last = 0; if (!Object.values(S.mfmt).some(Boolean)) S.mfmt[S.fmt] = true; };
-const mixSync = async () => { if (S.state !== "mix" || !S.takes[S.mixOf]) { if (M.mp && takeOn) { S.mp = M.mp = false; sent++; await post("/api/player/cmd", { action: "pause" }); } return; }
+const mixSync = async () => { if (S.state !== "mix" || !S.takes[S.mixOf]) { if (M.mp && takeOn && S.v !== "board") { S.mp = M.mp = false; sent++; await post("/api/player/cmd", { action: "pause" }); } return; }
   const t = S.takes[S.mixOf], id = t[5].id; if (id !== M.mixId) return; const j = JSON.stringify(mixBag()); if (j !== M.mix) { M.mix = j; t[5] = await patch(`/api/takes/${id}/mix`, JSON.parse(j)); }
   if (S.mp !== M.mp) { const on = S.mp; M.mp = on; sent++; if (!on) await post("/api/player/cmd", { action: "pause" }); else if (takeOn !== "take:" + id) { M.play = S.play = false; await post(`/api/takes/${id}/preview`); takeOn = E.tid = "take:" + id; if (S.mpos > 0 && S.mpos < 995) await post("/api/player/cmd", { action: "seek", time: S.mpos / 1000 * t[2] }); MP.last = S.mpos; } else await post("/api/player/cmd", { action: "play" }); }
   if (S.mpos !== MP.last) { MP.last = S.mpos; if (takeOn === "take:" + id) { sent++; await post("/api/player/cmd", { action: "seek", time: S.mpos / 1000 * t[2] }); } } };
+A.bTry = wave(async d => { const t = S.takes.find(x => x[0] === +d.id); if (!t) return; if (recBusy()) return toast("正在录音，先结束录音"); const id = "take:" + t[5].id; sent++; if (takeOn === id && S.mp) { S.mp = M.mp = false; await post("/api/player/cmd", { action: "pause" }); } else { S.play = M.play = false; await post(`/api/takes/${t[5].id}/preview`); takeOn = E.tid = id; S.mp = M.mp = true; } render(); });
 const takeNow = () => S.takes[S.mixOf][5].id;
 Object.assign(A, {
   mixPlay: () => { S.mp = !S.mp; }, mixAuto: wave(async () => { const t = await post(`/api/takes/${takeNow()}/align`); S.takes[S.mixOf][5] = t; S.al = t.mix.align_ms; M.mix = JSON.stringify(mixBag()); render(); toast(`已按原唱对齐：${S.al} ms`); }),
@@ -132,11 +132,12 @@ const oldAsk = async path => { const o = await post("/api/oldlib/look", { path }
 Object.assign(A, { oldNo: () => { S.oldNo = true; S.oldlib = null; }, oldGo: d => wave(async () => { if (d.a) return oldAsk(S.oldlib.path); const p = await pickDir("", "oldPick", "旧版本的数据文件夹"); if (p) await oldAsk(p); })(), oldPick: wave(async () => oldAsk(await pvDir())), oldDo: wave(async () => { shut(); toast("正在恢复，请稍等…"); const r = await post("/api/oldlib/restore", { path: S.oldPath }); S.oldlib = null; await tracksLoad(1); render(); toast(`已恢复 ${r.added} 首歌，补上 ${r.filled} 首的歌词或封面`); }) });
 
 /* ---------- 私人歌单 ---------- */
-const bRow = b => ({ tags: b.tags, note: b.note || "", learn: !!b.learn, rec: !!b.rec, hide: !!b.hide }); let bMir = new Map();
-const boardIn = d => { S.bname = M.bname = d.name || "我的歌单"; S.bava = d.avatar ? "/api/board/avatar?v=" + d.avatar : ""; S.bl = d.items.filter(i => byTid.has(i.track_id)).map(i => ({ id: byTid.get(i.track_id), note: i.note, learn: i.learn, rec: i.rec, hide: i.hide, tags: [...i.tags] })); bMir = new Map(S.bl.map(b => [tidOf(b.id), JSON.stringify(bRow(b))])); const r = recs(); S.today = Math.max(0, r.findIndex(b => tidOf(b.id) === d.today)); };
+const bRow = b => ({ tags: b.tags, note: b.note || "", learn: !!b.learn, rec: !!b.rec, hide: !!b.hide, ...(songs[b.id].man ? { title: songs[b.id].t, artist: songs[b.id].a, album: songs[b.id].al } : {}) }); let bMir = new Map();
+const manIn = i => { let s = songs[byTid.get(i.track_id)]; if (!s) { s = { ...NOSONG, id: songs.length, tid: i.track_id, man: true, gone: true }; songs.push(s); byTid.set(s.tid, s.id); } Object.assign(s, { t: i.title, a: i.artist, al: i.album }); };
+const boardIn = d => { d.items.filter(i => i.manual).forEach(manIn); S.bname = M.bname = d.name || "我的歌单"; S.bava = d.avatar ? "/api/board/avatar?v=" + d.avatar : ""; S.bl = d.items.filter(i => byTid.has(i.track_id)).map(i => ({ id: byTid.get(i.track_id), note: i.note, learn: i.learn, rec: i.rec, hide: i.hide, tags: [...i.tags] })); bMir = new Map(S.bl.map(b => [tidOf(b.id), JSON.stringify(bRow(b))])); const r = recs(); S.today = Math.max(0, r.findIndex(b => tidOf(b.id) === d.today)); };
 const boardLoad = async () => boardIn(await api("/api/board"));
 const boardSync = async () => { if (S.bname !== M.bname) { M.bname = S.bname; await patch("/api/board", { name: S.bname }); }
-  const now = S.bl.filter(b => !songs[b.id].gone), ids = now.map(b => tidOf(b.id)), off = [...bMir.keys()].filter(t => !ids.includes(t)); if (off.length) { off.forEach(t => bMir.delete(t)); const l = off.filter(t => !songs[byTid.get(t)].gone); if (l.length) await post("/api/board/remove", { track_ids: l }); }
+  const now = S.bl.filter(b => !bGone(songs[b.id])), ids = now.map(b => tidOf(b.id)), off = [...bMir.keys()].filter(t => !ids.includes(t)); if (off.length) { off.forEach(t => bMir.delete(t)); const l = off.filter(t => !bGone(songs[byTid.get(t)])); if (l.length) await post("/api/board/remove", { track_ids: l }); }
   for (const b of now) { const t = tidOf(b.id), r = bRow(b), j = JSON.stringify(r); if (!bMir.has(t)) { bMir.set(t, j); await post("/api/board/items", { track_ids: [t], tags: r.tags }); if (r.note || r.learn || r.rec || r.hide) await patch("/api/board/items", { track_ids: [t], ...r }); } else if (bMir.get(t) !== j) { bMir.set(t, j); await patch("/api/board/items", { track_ids: [t], ...r }); } }
   if ([...bMir.keys()].join() !== ids.join()) { bMir = new Map(ids.map(t => [t, bMir.get(t)])); await post("/api/board/order", { track_ids: ids }); } };
 const boardOrder0 = wave(async () => { boardIn(await post("/api/board/order", { track_ids: null })); render(); toast("已恢复加入时的顺序"); });

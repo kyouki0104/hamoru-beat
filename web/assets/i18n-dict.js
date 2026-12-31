@@ -772,4 +772,9 @@ window.HAMORU_DICT = {
   "終わったあとの動きが正しくありません": ["播完以后的动作不正确", "Invalid end-of-song action"],
   "QR コードに入りません": ["内容太长，放不进二维码", "Too long for a QR code"],
   "歌詞と声がうまく合いませんでした。歌詞がこの曲のものか確かめてください（元の歌詞はそのままです）": ["歌词和人声没有对上，请确认是不是这首歌的歌词（原来的歌词没有改动）", "The lyrics didn't match the vocals. Check that they belong to this song (your lyrics are unchanged)"],
+  "曲名を入れてください": ["请输入歌名", "Enter a song title"],
+  "保存できない種類のファイルです": ["不能保存这种文件", "This file type can't be saved"],
+  "保存できませんでした：{0}": ["没有保存成功：{0}", "Couldn't save: {0}"],
+  "https:// で始まるアドレスを入れてください": ["网址要以 https:// 开头", "Enter an address that starts with https://"],
+  "A と B は 1 秒以上あけてください": ["A 和 B 至少隔 1 秒", "Leave at least 1 second between A and B"],
 };

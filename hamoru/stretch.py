@@ -1,4 +1,5 @@
-"""再生の速さを変える（v2.1・DEVLOG #114）。高さはそのまま、長さだけを変える（WSOLA）。
+"""再生の速さとキーを変える（v2.1・DEVLOG #114・#120）。速さは、高さはそのままで長さだけを変える（WSOLA）。
+キーは、先に長さを変えてから読む速さで元の長さに戻す（高さだけが変わる）。
 
 全部のトラックを同じ切り方でつなぐので、声と伴奏の位相がずれない。切る位置は、混ぜた音で 1 回だけ決める。
 """
@@ -35,7 +36,22 @@ def _cuts(mono: np.ndarray, rate: float, n: int, tol: int) -> list[int]:
     return out
 
 
-def stretch(stems: dict[str, np.ndarray], rate: float, sr: int) -> dict[str, np.ndarray]:
+def stretch(stems: dict[str, np.ndarray], rate: float, sr: int, key: int = 0) -> dict[str, np.ndarray]:
+    """rate 倍の速さ、key 半音（-12〜12）。"""
+    if not stems or not key:
+        return _wsola(stems, rate, sr)
+    import soxr
+
+    up = 2 ** (key / 12)
+    out = {}
+    for s, a in _wsola(stems, rate / up, sr).items():
+        n = int(round(len(stems[s]) / rate))
+        y = soxr.resample(a, sr * up, sr).astype("float32", copy=False)[:n]
+        out[s] = np.ascontiguousarray(np.pad(y, ((0, n - len(y)), (0, 0))))
+    return out
+
+
+def _wsola(stems: dict[str, np.ndarray], rate: float, sr: int) -> dict[str, np.ndarray]:
     if not stems or abs(rate - 1.0) < 1e-3:
         return dict(stems)
     n = int(WIN_SEC * sr) // (2 * DOWN) * (2 * DOWN)

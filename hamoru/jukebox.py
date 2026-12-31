@@ -144,7 +144,7 @@ class Jukebox:
             p = self.prefs()
             self._want()
             self.engine.set_master(0.0 if self.silent else p["master"])
-            self.engine.load(track_id, paths, p["levels"], p["muted"])
+            self.engine.load(track_id, paths, p["levels"], p["muted"], key=library.key_of(track_id))
             if self.engine.track_id != track_id:  # 読んでいる間に別の曲が選ばれた
                 return True
             self.engine.set_sections(stage.sections_of(track_id))
@@ -284,7 +284,7 @@ class Jukebox:
             t = rest[0] if rest else None
         paths = self._paths(t) if t and t != cur else {}
         if paths:
-            threading.Thread(target=e.prefetch, args=(paths,), daemon=True, name="hamoru-prefetch").start()
+            threading.Thread(target=e.prefetch, args=(paths, library.key_of(t)), daemon=True, name="hamoru-prefetch").start()
 
     def tick(self) -> None:
         if not self.engine.ended:

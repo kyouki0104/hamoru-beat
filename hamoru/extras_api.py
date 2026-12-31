@@ -9,9 +9,10 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
-from . import background, config, extras, furigana, importer, library, playlists, plays, separation, stage
+from . import background, config, extras, furigana, importer, library, playlists, plays, qr, separation, stage
 
 router = APIRouter()
 
@@ -73,6 +74,42 @@ def pick_folder(body: Pick) -> dict:
     if background.host is None:
         raise HTTPException(409, "アプリ画面で開いているときだけ使えます")
     return {"path": background.host.pick_folder(body.start)}
+
+
+SAVE_TYPES = {".html": "HTML", ".png": "PNG", ".webm": "WebM"}
+
+
+@router.post("/api/save")
+async def save_as(file: UploadFile = File(...)) -> dict:
+    """歌単の共有ページや画像を、選んだ場所に保存する。窓の中ではブラウザのダウンロードが使えないため（#120）。"""
+    if background.host is None:
+        raise HTTPException(409, "アプリ画面で開いているときだけ使えます")
+    name = Path(file.filename or "").name
+    ext = Path(name).suffix.lower()
+    if ext not in SAVE_TYPES:
+        raise HTTPException(400, "保存できない種類のファイルです")
+    data = await file.read()
+    path = await run_in_threadpool(background.host.pick_save, name, f"{SAVE_TYPES[ext]} (*{ext})")
+    if not path:
+        return {"path": ""}
+    p = Path(path)
+    p = p if p.suffix.lower() == ext else p.with_name(p.name + ext)
+    try:
+        await run_in_threadpool(p.write_bytes, data)
+    except OSError as e:
+        raise HTTPException(400, f"保存できませんでした：{e.strerror}")
+    return {"path": str(p)}
+
+
+@router.get("/api/qr")
+def get_qr(text: str) -> dict:
+    """自分で公開したページのアドレスを、共有画像の QR コードにする。外には何も送らない。"""
+    if not text.lower().startswith(("https://", "http://")):
+        raise HTTPException(400, "https:// で始まるアドレスを入れてください")
+    try:
+        return {"rows": ["".join("1" if v else "0" for v in r) for r in qr.matrix(text)]}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 class Place(BaseModel):

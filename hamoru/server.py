@@ -19,7 +19,7 @@ from typing import Any
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from . import __version__, align, background, board, extras, extras_api, plays, pitch, player, recorder, remote, stage, relay, autofill, config, furigana, importer, jukebox, library, playlists, lyrics as lrc, match, separation, translate, updater
 from .config import MODEL_PRESETS, SUPPORTED_EXT, WEB_DIR, ensure_dirs, load_settings, save_settings
@@ -187,7 +187,7 @@ class PlayerLoad(BaseModel):
 
 
 class PlayerCmd(BaseModel):
-    action: str  # play / pause / seek / stem / master / rate / silent / unload
+    action: str  # play / pause / seek / stem / master / rate / loop / silent / unload
     time: float | None = None
     stem: str | None = None
     level: float | None = None
@@ -249,6 +249,8 @@ def player_cmd(body: PlayerCmd) -> dict:
         _box(jukebox.box.set_prefs, {"master": body.value})
     elif body.action == "rate" and body.value is not None:
         return e.set_rate(body.value)
+    elif body.action == "loop":  # time = A、value = B。なければやめる
+        return _box(e.set_loop, body.time, body.value)
     elif body.action == "silent":
         jukebox.box.set_silent(bool(body.muted))
     elif body.action == "unload":
@@ -586,6 +588,7 @@ class TrackPatch(BaseModel):
     artist: str | None = None
     album: str | None = None
     lyric_offset: float | None = None
+    key_shift: int | None = Field(None, ge=-12, le=12)  # 半音（#120）
     lyric_fs: int | None = None
     lyric_color: str | None = None
     match_seen: bool | None = None
@@ -594,7 +597,10 @@ class TrackPatch(BaseModel):
 @app.patch("/api/tracks/{track_id}")
 def patch_track(track_id: str, body: TrackPatch) -> dict:
     patch = {k: v for k, v in body.model_dump().items() if v is not None}
-    return library.update_meta(track_id, **patch)
+    meta = library.update_meta(track_id, **patch)
+    if "key_shift" in patch and player.engine.track_id == track_id and not jukebox.box.hold:
+        player.engine.set_key(patch["key_shift"])
+    return meta
 
 
 @app.get("/api/tracks/{track_id}/cover")
@@ -1092,6 +1098,15 @@ class BoardItems(BaseModel):
     learn: bool | None = None
     rec: bool | None = None
     hide: bool | None = None
+    title: str | None = None  # 手で足した曲だけ（#120）
+    artist: str | None = None
+    album: str | None = None
+
+
+class BoardManual(BaseModel):
+    title: str
+    artist: str = ""
+    tags: list[str] = []
 
 
 class BoardOrder(BaseModel):
@@ -1117,6 +1132,11 @@ def name_board(body: BoardName) -> dict:
 @app.post("/api/board/items")
 def board_add(body: BoardItems) -> dict:
     return {"added": board.add(body.track_ids, body.tags), **board.view()}
+
+
+@app.post("/api/board/manual")
+def board_manual(body: BoardManual) -> dict:
+    return {"track_id": _box(board.add_manual, body.title, body.artist, body.tags), **board.view()}
 
 
 @app.patch("/api/board/items")
@@ -1172,7 +1192,7 @@ def board_covers() -> dict:
 
 @app.post("/api/board/covers")
 def board_fill_covers() -> dict:
-    return board.filler.start([i["track_id"] for i in board.view()["items"] if not i["has_cover"]])
+    return board.filler.start([i["track_id"] for i in board.view()["items"] if not i["has_cover"] and not i["manual"]])
 
 
 @app.delete("/api/board/covers")

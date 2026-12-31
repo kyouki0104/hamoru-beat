@@ -18,7 +18,7 @@ class Fake:
     def stream_open(self):
         return False
 
-    def load(self, tid, paths, levels=None, muted=None):
+    def load(self, tid, paths, levels=None, muted=None, key=0):
         self.track_id, self.playing, self.time, self.ended = tid, False, 0.0, False
         self.levels, self.muted = dict(levels), dict(muted)
 

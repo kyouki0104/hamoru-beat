@@ -107,6 +107,15 @@ class Shell:
         got = self.window.create_file_dialog(kind, directory=start if start and Path(start).is_dir() else "")
         return str(got[0]) if got else ""
 
+    def pick_save(self, name: str, kind: str) -> str:
+        """保存する場所を選ぶ Windows の窓。取り消したら ""。"""
+        import webview
+
+        save = webview.FileDialog.SAVE if hasattr(webview, "FileDialog") else webview.SAVE_DIALOG
+        start = Path.home() / "Downloads"
+        got = self.window.create_file_dialog(save, directory=str(start) if start.is_dir() else "", save_filename=name, file_types=(kind,))
+        return str(got if isinstance(got, str) else got[0]) if got else ""
+
     def quit(self) -> None:
         self.quitting = True
         self.window.destroy()

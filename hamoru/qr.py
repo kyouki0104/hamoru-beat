@@ -1,8 +1,8 @@
-"""QR コード（v2.5・DEVLOG #98）：版 3・誤り訂正 L だけの小さな実装（53 バイトまで）。スマホで開くアドレス用。"""
+"""QR コード（v2.5・DEVLOG #98）：版 3〜5・誤り訂正 L だけの小さな実装（106 バイトまで）。スマホで開くアドレス用。"""
 
 from __future__ import annotations
 
-SIZE, DATA, ECC = 29, 55, 15
+VERSIONS = ((29, 55, 15), (33, 80, 20), (37, 108, 26))  # 一辺・データ・誤り訂正（どれも 1 ブロック）
 
 _EXP, _LOG = [0] * 512, [0] * 256
 _x = 1
@@ -17,7 +17,7 @@ def _mul(a: int, b: int) -> int:
     return _EXP[_LOG[a] + _LOG[b]] if a and b else 0
 
 
-def _ecc(data: list[int]) -> list[int]:
+def _ecc(data: list[int], ECC: int) -> list[int]:
     gen = [1]
     for i in range(ECC):
         gen = [a ^ _mul(b, _EXP[i]) for a, b in zip([*gen, 0], [0, *gen])]
@@ -32,13 +32,15 @@ def _ecc(data: list[int]) -> list[int]:
 
 def matrix(text: str) -> list[list[bool]]:
     raw = text.encode()
-    if len(raw) > 53:
+    fit = next((v for v in VERSIONS if len(raw) <= v[1] - 2), None)
+    if not fit:
         raise ValueError("QR コードに入りません")
+    SIZE, DATA, ECC = fit
     bits = f"0100{len(raw):08b}" + "".join(f"{b:08b}" for b in raw) + "0000"
     bits += "0" * (-len(bits) % 8)
     data = [int(bits[i:i + 8], 2) for i in range(0, len(bits), 8)][:DATA]
     data += [0xEC, 0x11][: DATA - len(data)] if DATA - len(data) < 2 else [0xEC, 0x11] * ((DATA - len(data)) // 2) + [0xEC] * ((DATA - len(data)) % 2)
-    stream = "".join(f"{b:08b}" for b in data + _ecc(data)) + "0" * 7
+    stream = "".join(f"{b:08b}" for b in data + _ecc(data, ECC)) + "0" * 7
 
     m: list[list[bool | None]] = [[None] * SIZE for _ in range(SIZE)]
     for r0, c0 in ((0, 0), (0, SIZE - 7), (SIZE - 7, 0)):  # 角の目印と、そのまわりの余白
@@ -49,7 +51,7 @@ def matrix(text: str) -> list[list[bool]]:
                     m[r0 + r][c0 + c] = d in (0, 1, 3)
     for r in range(-2, 3):
         for c in range(-2, 3):
-            m[22 + r][22 + c] = max(abs(r), abs(c)) != 1
+            m[SIZE - 7 + r][SIZE - 7 + c] = max(abs(r), abs(c)) != 1
     for i in range(8, SIZE - 8):
         m[6][i] = m[i][6] = i % 2 == 0
     fmt = 0b01 << 3  # L・マスク 0
@@ -80,7 +82,8 @@ def matrix(text: str) -> list[list[bool]]:
 
 
 def svg(text: str) -> str:
-    d = "".join(f"M{c + 4} {r + 4}h1v1h-1z" for r, row in enumerate(matrix(text)) for c, v in enumerate(row) if v)
-    n = SIZE + 8
+    m = matrix(text)
+    d = "".join(f"M{c + 4} {r + 4}h1v1h-1z" for r, row in enumerate(m) for c, v in enumerate(row) if v)
+    n = len(m) + 8
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {n} {n}" shape-rendering="crispEdges">'
             f'<path fill="#fff" d="M0 0h{n}v{n}H0z"/><path d="{d}"/></svg>')

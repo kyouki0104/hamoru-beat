@@ -16,7 +16,7 @@ const UI = (() => {
     const i = lang === "ja" ? 0 : 1, e = ex.get(t); if (e) return e[i];
     for (const [, re, v, o] of pat) { const m = re.exec(t); if (m) return v[i].replace(/\{(\d)\}/g, (_, n) => { const x = m[o.indexOf(+n) + 1] ?? ""; return d < 3 ? part(x, d + 1) : x; }); }
     /* 「更改歌词：歌名」「播放 歌名」：前面是说明，后面是用户的内容 */
-    const h = /^([^：]{1,14}：)([\s\S]+)$/.exec(t) || /^(播放|录|移除|选择)( [\s\S]+)$/.exec(t), hw = h && ex.get(h[1]); if (hw) return hw[i] + part(h[2], d + 1);
+    const h = /^([^：]{1,14}：)([\s\S]+)$/.exec(t) || /^(播放|录|移除|选择|标为正在学|取消正在学|推荐|取消推荐|编辑|不公开|设为公开|试听我的录音)( [\s\S]+)$/.exec(t), hw = h && ex.get(h[1]); if (hw) return hw[i] + part(h[2], d + 1);
     if (t.includes("・")) { const l = t.split("・"), r = l.map(x => part(x, 3)); if (r.some((x, k) => x !== l[k])) return r.join(lang === "en" ? " · " : "・"); }
     return d < 2 ? join(t) : null;
   };

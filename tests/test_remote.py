@@ -116,4 +116,4 @@ def test_qr_shape():
     m = qr.matrix("http://192.168.100.100:17891/#123456")
     assert len(m) == 29 and all(v is not None for r in m for v in r)
     with pytest.raises(ValueError):
-        qr.matrix("x" * 54)
+        qr.matrix("x" * 107)  # 版 5 まで（DEVLOG #120）
