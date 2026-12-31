@@ -75,10 +75,17 @@ GPU_MODEL_PRESETS: dict[str, dict] = {
     },
 }
 
+# AMD（DirectML）用。RoFormer は動かせないので、品質は同じ MDX-Net の重なりとノイズ除去で変える（DEVLOG #125）。
+DML_MODEL_PRESETS: dict[str, dict] = {
+    "low": {"vocals": "UVR-MDX-NET-Inst_HQ_4.onnx", "karaoke": "UVR_MDXNET_KARA_2.onnx", "overlap": 0.1, "denoise": False},
+    "medium": {"vocals": "UVR-MDX-NET-Inst_HQ_4.onnx", "karaoke": "UVR_MDXNET_KARA_2.onnx", "overlap": 0.25, "denoise": False},
+    "high": {"vocals": "UVR-MDX-NET-Inst_HQ_4.onnx", "karaoke": "UVR_MDXNET_KARA_2.onnx", "overlap": 0.5, "denoise": True},
+}
+
 DEFAULT_SETTINGS: dict[str, Any] = {
     "language": "ja",  # 訳詞の言語（ja / zh）
     "ui_lang": "ja",  # v1.4：画面の言語（ja / zh / en）
-    "device": "auto",  # auto / cuda / cpu
+    "device": "auto",  # auto / dml / cpu
     "quality": "medium",
     "mode": "harmony",  # harmony（ハモリ残し）/ inst（完全インスト）/ three（3トラック）
     "theme": {"mode": "dark", "accent": "sakura"},
@@ -86,7 +93,26 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "translation_model": "claude-haiku-5-5",
     "auto_match": True,
     # v1.6：再生の出力先（DEVLOG #80）。device が "" なら Windows の既定。exclusive は WASAPI の排他モード
-    "audio": {"device": "", "exclusive": False},
+    "audio": {"device": "", "exclusive": False, "pair": 0},  # pair：0 なら出力 1/2、1 なら 3/4（v2.0）
+    # v2.1：続けて歌う（DEVLOG #94）。end は曲が終わったあとの動き（stop / next / loop / one / shuffle）
+    "playback": {"end": "stop", "master": 0.85, "levels": {"lead": 1.0, "backing": 1.0, "inst": 0.85}, "muted": {}},
+    # v2.2：裏で動かす（DEVLOG #95）。close は ✕ を押したとき（quit / tray / ask）
+    "close": "quit",
+    "shortcuts": {
+        "app_on": True, "global_on": False,
+        "app": {"play": "Space", "prev": "Ctrl+Left", "next": "Ctrl+Right", "desk": "D", "volup": "Ctrl+Up", "voldown": "Ctrl+Down",
+                "mute": "M", "forward": "Right", "back": "Left", "lead": "V", "inst": "B", "window": ""},
+        "global": {"play": "Ctrl+Alt+Space", "prev": "Ctrl+Alt+Left", "next": "Ctrl+Alt+Right", "desk": "Ctrl+Alt+D",
+                   "volup": "Ctrl+Alt+Up", "voldown": "Ctrl+Alt+Down", "mute": "", "forward": "", "back": "",
+                   "lead": "Ctrl+Alt+V", "inst": "", "window": "Ctrl+Alt+H"},
+    },
+    "desk": {"on": False, "locked": False, "size": 32, "color": "#ff9ec4", "layout": "double", "align": "center",
+             "font": "yahei", "bg": 40, "x": None, "y": None,
+             "fx": {}},  # fx：排版ごとの細かい動き（v2.0 の画面が決める）
+    "remote": {"on": False, "volume": True},  # v2.5：スマホのリモコン（DEVLOG #98）。オンの間だけ LAN に開く
+    # v2.4：録音（DEVLOG #97）。offset_ms は音の遅れの補正（自動の調整か手動）、levels は耳に返す音量で、録れる音には影響しない
+    "record": {"device": "", "channel": "1", "countdown": True, "offset_ms": 0, "monitor": 0.0,
+               "levels": {"inst": 1.0, "backing": 0.6, "lead": 0.0}},
     "update_check": True,  # v1.5：起動時に新しい版を調べる（GitHub に問い合わせるだけ）
     "skip_version": "",  # v1.5：「この版は知らせない」にした版  # v1.3：分離後に曲名で歌詞とジャケットを探す（送るのは曲名・アーティスト名だけ）
     "live": {
@@ -97,11 +123,14 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "accent": "#7cc8ff",
         "show_translation": True,
         "show_title": True,
+        # v2.3：背景・書体・位置・動き（DEVLOG #96）。pos が "" なら向きに合わせた今までの位置
+        "bg": "none", "font": "", "pos": "", "align": "center", "speed": 100, "glow": 100, "x": 0, "y": 0, "zoom": 1,
+        "show_next": True,  # v2.0
     },
     "live_presets": {},
 }
 
-_lock = threading.Lock()
+_lock = threading.RLock()
 
 
 def ensure_dirs() -> None:
@@ -123,7 +152,8 @@ def load_settings() -> dict[str, Any]:
     ensure_dirs()
     if SETTINGS_PATH.exists():
         try:
-            saved = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+            with _lock:  # 書いている途中の半端なファイルを読まない（初期設定に戻ったように見えていた）
+                saved = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
             return _merge(DEFAULT_SETTINGS, saved)
         except (json.JSONDecodeError, OSError):
             pass
@@ -135,5 +165,7 @@ def save_settings(patch: dict[str, Any]) -> dict[str, Any]:
         patch = {k: v for k, v in patch.items() if k != "ui_lang"}
     with _lock:
         merged = _merge(load_settings(), patch)
-        SETTINGS_PATH.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp = SETTINGS_PATH.with_suffix(".tmp")  # 途中で電源が落ちても、前の設定が残る
+        tmp.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(SETTINGS_PATH)
         return merged

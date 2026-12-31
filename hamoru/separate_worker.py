@@ -10,15 +10,20 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import shutil
 import sys
 import tempfile
 import time
 from pathlib import Path
 
+DML = os.environ.get("HAMORU_DML", "")  # AMD 用の onnxruntime の置き場所（dml.py）。ほかより先に見つかるようにする
+if DML:
+    sys.path.insert(0, DML)
+
 import numpy as np
 
-from .config import GPU_MODEL_PRESETS, LOG_DIR, MODEL_PRESETS
+from .config import DML_MODEL_PRESETS, GPU_MODEL_PRESETS, LOG_DIR, MODEL_PRESETS
 
 VOCAL_WORDS = ("vocals", "karaoke", "lead")
 
@@ -154,26 +159,63 @@ def _subtract(a: Path, b: Path, dest: Path) -> None:
     sf.write(str(dest), diff, sr, subtype="PCM_16")
 
 
+def _use_dml() -> bool:
+    """モデルを DirectML で開くようにする。CPU の設定のまま Separator を使い、モデルを開くところだけを差しかえる。"""
+    import onnxruntime as ort
+
+    if "DmlExecutionProvider" not in ort.get_available_providers():
+        logging.error("DirectML が使えないため、CPU で分離します")
+        return False
+    base = getattr(ort.InferenceSession, "base", ort.InferenceSession)
+
+    def session(path, sess_options=None, providers=None, **kw):
+        o = sess_options or ort.SessionOptions()
+        o.enable_mem_pattern = False  # DirectML ではこの 2 つが必要
+        o.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+        s = base(path, sess_options=o, providers=[("DmlExecutionProvider", {"device_id": int(os.environ.get("HAMORU_DML_ID", 0))})], **kw)
+        if "DmlExecutionProvider" not in s.get_providers():
+            raise RuntimeError("DirectML でモデルを開けませんでした")
+        return s
+
+    session.base = base
+    ort.InferenceSession = session
+    return True
+
+
+def _no_dml() -> None:
+    import onnxruntime as ort
+
+    ort.InferenceSession = getattr(ort.InferenceSession, "base", ort.InferenceSession)
+
+
 class Engine:
     """計算装置とモデルを1度だけ準備し、複数の曲で使い回す。"""
 
-    def __init__(self, models_dir: str):
+    def __init__(self, models_dir: str, dml: bool = False):
         from audio_separator.separator import Separator
 
+        if dml:
+            # NVIDIA もある PC で RoFormer に回らないように。環境変数で隠すと、NVIDIA の DirectML 自体が落ちる
+            import torch
+
+            torch.cuda.is_available = lambda: False
         Path(models_dir).mkdir(parents=True, exist_ok=True)
         self.models_dir = models_dir
         probe = Separator(log_level=logging.INFO, model_file_dir=models_dir, output_format="WAV")
         self.info = _detect_engine(probe)
         self.gpu = bool(self.info["gpu"])
         self.caches: dict[str, ModelCache] = {}
+        self.dml = dml and not self.gpu and _use_dml()
         if self.gpu:
             self.info["models"] = "RoFormer（PyTorch・半精度）"
+        elif self.dml:
+            self.info.update(models="MDX-Net（ONNX）", label="GPU（DirectML）", onnx_providers=["DmlExecutionProvider"])
         else:
             self.info["models"] = "MDX-Net（ONNX）"
         logging.info("engine=%s", self.info)
 
     def preset(self, quality: str) -> dict:
-        table = GPU_MODEL_PRESETS if self.gpu else MODEL_PRESETS
+        table = GPU_MODEL_PRESETS if self.gpu else DML_MODEL_PRESETS if self.dml else MODEL_PRESETS
         return table.get(quality, table["medium"])
 
     def cache(self, quality: str) -> ModelCache:
@@ -188,6 +230,9 @@ class Engine:
                 # use_autocast: RTX の Tensor コアで半精度計算する。音質への影響は聞き分けられない程度で、2倍近く速い
                 factory = lambda: Separator(log_level=logging.INFO, model_file_dir=self.models_dir, output_format="WAV",
                                             use_autocast=True, mdxc_params=params)
+            elif self.dml:
+                params = {"hop_length": 1024, "segment_size": 256, "batch_size": 1, "overlap": preset["overlap"], "enable_denoise": preset["denoise"]}
+                factory = lambda: Separator(log_level=logging.INFO, model_file_dir=self.models_dir, output_format="WAV", mdx_params=params)
             else:
                 factory = lambda: Separator(log_level=logging.INFO, model_file_dir=self.models_dir, output_format="WAV")
             # 別の品質のモデルが GPU に残らないよう、ほかの品質のキャッシュは捨てる
@@ -253,7 +298,7 @@ def serve(models_dir: str) -> None:
     """
     log_path = _setup_logging()
     engine = None
-    emit(type="ready")
+    emit(type="ready", pid=os.getpid())
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -262,8 +307,17 @@ def serve(models_dir: str) -> None:
         try:
             job = json.loads(line)
             if engine is None:
+                engine = Engine(models_dir, bool(DML))
+            try:
+                result = engine.run(job)
+            except Exception:
+                if not engine.dml:
+                    raise
+                # AMD の GPU で失敗したら（メモリ不足・ドライバーの再起動など）、同じ曲を CPU でやり直す
+                logging.exception("DirectML で失敗したため、CPU でやり直します")
+                _no_dml()
                 engine = Engine(models_dir)
-            result = engine.run(job)
+                result = engine.run(job)
             emit(type="done", job=job.get("job"), log=str(log_path), **result)
         except Exception as e:
             logging.exception("job failed")
@@ -272,7 +326,12 @@ def serve(models_dir: str) -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) >= 2 and sys.argv[1] == "--serve":
+    if len(sys.argv) == 4 and sys.argv[1] == "--download":  # モデルだけ先に落とす（v2.0）。進み具合は tqdm の表示を親が読む
+        from audio_separator.separator import Separator
+
+        Separator(log_level=logging.WARNING, model_file_dir=sys.argv[2]).download_model_files(sys.argv[3])
+        print("@@done", flush=True)
+    elif len(sys.argv) >= 2 and sys.argv[1] == "--serve":
         serve(sys.argv[2])
     else:
         try:

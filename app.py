@@ -23,7 +23,7 @@ import webbrowser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-HOST, PORT = "127.0.0.1", 17890
+HOST, PORT = "127.0.0.1", int(os.environ.get("HAMORU_PORT", 17890))  # HAMORU_PORT は開発のテスト用
 URL = f"http://{HOST}:{PORT}/"
 ICON = ROOT / "web" / "assets" / "icon.ico"
 TITLE = "Hamoru Beat"
@@ -127,9 +127,14 @@ def focus_existing_window() -> bool:
     """Hamoru Beat のウィンドウがもう開いていれば、最小化を戻して前面に出す（2重に開かない、v1.1）。"""
     if os.name != "nt":
         return False
+    try:  # トレイに入っているときは、動いているアプリに開いてもらう（v2.2）
+        urllib.request.urlopen(urllib.request.Request(URL + "api/background/show", method="POST"), timeout=2).close()
+        return True
+    except Exception:
+        pass
     user32 = ctypes.windll.user32
     hwnd = user32.FindWindowW(None, TITLE)
-    if not hwnd:
+    if not hwnd or not user32.IsWindowVisible(hwnd):
         return False
     SW_RESTORE = 9
     if user32.IsIconic(hwnd):
@@ -166,6 +171,7 @@ class WindowApi:
 
     def __init__(self):
         self._window = None
+        self._shell = None  # トレイ・✕ の動き（v2.2・DEVLOG #95）
         self._maximized = False
 
     def attach(self, window) -> None:
@@ -187,7 +193,10 @@ class WindowApi:
     def is_maximized(self):
         return self._maximized
 
-    def close(self):
+    def close(self, choice=None):
+        """✕。設定が「毎回きく」なら "ask" を返し、画面が quit / tray を選んでもらって呼び直す（v2.2）。"""
+        if self._shell and choice in (None, "quit", "tray"):
+            return self._shell.close(choice)
         self._window.destroy()
 
     def get_size(self):
@@ -239,6 +248,27 @@ def _round_corners() -> None:
             ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(pref), ctypes.sizeof(pref))
         except Exception:
             pass
+
+
+def _start_now_playing() -> None:
+    """Windows の「再生中」の表示に曲名を出す（DEVLOG #86）。うまくいかなくてもアプリは動かす。"""
+    try:
+        from hamoru import nowplaying
+
+        nowplaying.start()
+    except Exception:
+        logging.exception("now playing")
+
+
+def _start_shell(api: "WindowApi", window) -> None:
+    """トレイ・ショートカット・デスクトップ歌詞（v2.2・DEVLOG #95）。うまくいかなくてもアプリは動かす。"""
+    try:
+        from hamoru import shell
+
+        api._shell = shell.Shell(window, URL, ICON)
+        api._shell.start()
+    except Exception:
+        logging.exception("shell")
 
 
 def open_in_browser(reason: str) -> None:
@@ -309,12 +339,12 @@ def main() -> None:
     webview.settings["DRAG_REGION_DIRECT_TARGET_ONLY"] = True
     api = WindowApi()
     width, height = initial_size()
-    window = webview.create_window(TITLE, URL, width=width, height=height, min_size=(1100, 700), background_color="#101217",
+    window = webview.create_window(TITLE, URL, width=width, height=height, min_size=(360, 300), background_color="#101217",
                                    frameless=True, easy_drag=False, shadow=True, js_api=api,
                           text_select=True)
     try:
         api.attach(window)
-        webview.start(lambda: (_set_window_icon(), _round_corners()), private_mode=False, storage_path=str(ROOT / "data" / "webview"))
+        webview.start(lambda: (_set_window_icon(), _round_corners(), _start_now_playing() if server else None, _start_shell(api, window) if server else None), private_mode=False, storage_path=str(Path(os.environ.get("HAMORU_HOME", ROOT / "data")) / "webview"))
     except Exception as e:  # WebView2 ランタイムがないなど
         logging.exception("webview")
         if server:

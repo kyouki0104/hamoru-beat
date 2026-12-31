@@ -80,6 +80,14 @@ def update_meta(track_id: str, **patch: Any) -> dict[str, Any]:
     return meta
 
 
+def key_of(track_id: str) -> int:
+    """曲ごとに決めたキー（半音・#120）。"""
+    try:
+        return max(-12, min(12, int(read_meta(track_id).get("key_shift") or 0)))
+    except (OSError, ValueError, TypeError):
+        return 0
+
+
 def list_tracks() -> list[dict[str, Any]]:
     ensure_dirs()
     out = []
@@ -94,6 +102,11 @@ def list_tracks() -> list[dict[str, Any]]:
 
 
 def delete_track(track_id: str) -> None:
+    # 先に meta.json を消す。使用中のファイルが残っても、一覧には出ないように
+    try:
+        (track_dir(track_id) / "meta.json").unlink(missing_ok=True)
+    except OSError:
+        pass
     shutil.rmtree(track_dir(track_id), ignore_errors=True)
 
 

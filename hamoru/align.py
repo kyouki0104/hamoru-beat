@@ -86,7 +86,8 @@ def fmt_time(t: float) -> str:
     return f"{m:02d}:{t - m * 60:05.2f}"
 
 
-def to_lrc(lines: list[str], segments: list[dict], meta: dict | None = None, credits: list[str] | None = None) -> str:
+def to_lrc(lines: list[str], segments: list[dict], meta: dict | None = None, credits: list[str] | None = None,
+           trans: dict[str, str] | None = None) -> str:
     """行ごとの開始時刻で LRC を作る。行と区切りの数が合わないときは文字の並びで対応付ける。"""
     starts = map_starts(lines, segments)
     head = []
@@ -102,9 +103,12 @@ def to_lrc(lines: list[str], segments: list[dict], meta: dict | None = None, cre
     first = starts[0] if starts and starts[0] is not None else 0.0
     for i, c in enumerate(credits or []):
         body.append(f"[{fmt_time(min(i * 0.01, max(0.0, first - 0.05)))}]{c}")
-    for line, st in zip(lines, starts):
-        st = max(st if st is not None else prev, prev)  # 時間が逆戻りしないように
+    for i, (line, st) in enumerate(zip(lines, starts)):
+        # 時間が逆戻りしないように。同じ時刻だと、読むときに前の行の訳とみなされるので 0.01 秒ずらす
+        st = max(st if st is not None else prev, round(prev + 0.01, 2) if i else prev)
         body.append(f"[{fmt_time(st)}]{line}")
+        if trans and trans.get(line):  # 同じ時刻の 2 行目は訳とみなされる
+            body.append(f"[{fmt_time(st)}]{trans[line]}")
         prev = st
     return "\n".join(head + body) + "\n"
 
@@ -132,6 +136,15 @@ def map_starts(lines: list[str], segments: list[dict]) -> list[float | None]:
     return out
 
 
+def fits(starts: list[float | None]) -> bool:
+    """合わせた結果が使えるか。声と歌詞が合わないと、多くの行が同じ時刻に固まる（DEVLOG #115）。"""
+    t = [s for s in starts if s is not None]
+    if len(t) < 2 or len(t) < len(starts) * 0.7:
+        return False
+    stuck = sum(1 for a, b in zip(t, t[1:]) if b - a < 0.05)
+    return stuck <= max(1, len(t) * 0.3)
+
+
 def vocal_path(track_id: str) -> Path | None:
     for stem in ("lead",):
         p = library.stem_path(track_id, stem)
@@ -140,7 +153,7 @@ def vocal_path(track_id: str) -> Path | None:
     return library.source_path(track_id)
 
 
-def start(track_id: str, text: str, device: str | None = None) -> dict:
+def start(track_id: str, text: str, device: str | None = None, trans: dict[str, str] | None = None) -> dict:
     """時間合わせを裏で始める。進み具合は meta.align に書く。"""
     lines = clean_lines(text)
     if len(lines) < 2:
@@ -158,11 +171,12 @@ def start(track_id: str, text: str, device: str | None = None) -> dict:
     credits = credit_lines(text)
     (library.track_dir(track_id) / "lyrics_plain.txt").write_text("\n".join(credits + lines), encoding="utf-8")
     library.update_meta(track_id, has_plain_lyrics=True, align={"status": "running", "progress": 1, "step": "準備中"})
-    threading.Thread(target=_run, args=(track_id, lines, str(audio), device, credits), daemon=True, name=f"align-{track_id}").start()
+    threading.Thread(target=_run, args=(track_id, lines, str(audio), device, credits, trans), daemon=True, name=f"align-{track_id}").start()
     return library.read_meta(track_id)["align"]
 
 
-def _run(track_id: str, lines: list[str], audio: str, device: str | None, credits: list[str] | None = None) -> None:
+def _run(track_id: str, lines: list[str], audio: str, device: str | None, credits: list[str] | None = None,
+         trans: dict[str, str] | None = None) -> None:
     try:
         # 分離の worker が GPU を使ったまま休んでいたら返してもらう（RTX 2060 など 6GB でも動くように）
         from . import separation
@@ -198,8 +212,11 @@ def _run(track_id: str, lines: list[str], audio: str, device: str | None, credit
             if library.read_meta(track_id).get("align", {}).get("status") != "error":
                 library.update_meta(track_id, align={"status": "error", "error": "時間合わせが途中で止まりました：" + " / ".join(tail[-3:])})
             return
+        if not fits(map_starts(lines, result["segments"])):
+            library.update_meta(track_id, align={"status": "error", "error": "歌詞と声がうまく合いませんでした。歌詞がこの曲のものか確かめてください（元の歌詞はそのままです）"})
+            return
         meta = library.read_meta(track_id)
-        lrc_text = to_lrc(lines, result["segments"], meta, credits)
+        lrc_text = to_lrc(lines, result["segments"], meta, credits, trans)
         library.lyrics_path(track_id).write_text(lrc_text, encoding="utf-8")
         library.update_meta(track_id, has_lyrics=True, lyrics_source="ai-align",
                             align={"status": "done", "seconds": result.get("seconds"), "model": result.get("model"),
@@ -207,5 +224,14 @@ def _run(track_id: str, lines: list[str], audio: str, device: str | None, credit
     except Exception as e:
         library.update_meta(track_id, align={"status": "error", "error": str(e)[:300]})
     finally:
+        try:  # 合わなかったときは「校正済み」にしない（歌詞は元のまま）
+            m = library.read_meta(track_id)
+            if m.get("calibrated") and (m.get("align") or {}).get("status") == "error":
+                before = library.track_dir(track_id) / "lyrics_before.lrc"
+                if before.exists() and before.read_bytes() == library.lyrics_path(track_id).read_bytes():
+                    before.unlink()
+                    library.update_meta(track_id, calibrated=False)
+        except (OSError, ValueError):
+            pass
         with _lock:
             _running.discard(track_id)

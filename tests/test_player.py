@@ -76,3 +76,46 @@ def test_newer_load_wins(tmp_path, monkeypatch):
     monkeypatch.setattr(P, "_read_stem", fake_read)
     e.load("first", {"inst": tmp_path / "a.wav"})
     assert e.track_id is None  # 古い読み込みは捨てる
+
+
+class _FakeStream:
+    active, latency = True, 0.01
+
+    def __init__(self):
+        self.closed = False
+
+    def stop(self):
+        pass
+
+    def close(self):
+        self.closed = True
+
+
+def test_exclusive_output_is_released_when_idle():
+    """排他では、止めて 5 秒たったら出力先を放す。再生中と共有モードでは放さない（DEVLOG #87）。"""
+    e = _engine()
+    e.stream = st = _FakeStream()
+    e.want = {"device": "", "exclusive": False}
+    assert not e.release_if_idle(0) and not e.release_if_idle(100)  # 共有
+    e.want["exclusive"] = True
+    e.playing = True
+    assert not e.release_if_idle(100) and not e.release_if_idle(200)  # 再生中
+    e.playing, e.pos = False, 300
+    assert not e.release_if_idle(200) and not e.release_if_idle(204)
+    e.playing = True
+    assert not e.release_if_idle(204.5)  # 途中で再生したら数え直し
+    e.playing = False
+    assert not e.release_if_idle(205) and not e.release_if_idle(209)
+    assert e.release_if_idle(210.1)
+    assert st.closed and e.stream is None
+    assert e.pos == 300 and e.stems and e.track_id == "x"  # 曲と位置はそのまま
+
+
+def test_play_reopens_released_output(monkeypatch):
+    e = _engine()
+    e.want = {"device": "", "exclusive": True}
+    monkeypatch.setattr(e, "_open", lambda: setattr(e, "stream", _FakeStream()))
+    monkeypatch.setattr(e, "_watch", lambda: None)
+    e.pos = 300
+    st = e.play()
+    assert st["playing"] and st["output"]["open"] and e.pos == 300

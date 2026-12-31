@@ -19,3 +19,6 @@ build/
 dist/
 build-req.txt
 installer/ChineseSimplified.isl
+# Local notes (not published)
+/CLAUDE.md
+/docs/HANDOFF.md

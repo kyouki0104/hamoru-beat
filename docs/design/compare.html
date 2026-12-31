@@ -1,0 +1,22 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>前端对比</title>
+<style>body{margin:0;height:100vh;display:grid;grid-template-rows:auto minmax(0,1fr);font:14px Inter,"Microsoft YaHei UI",sans-serif;background:#26222a;color:#fff}nav{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 14px}button,select{font:inherit;color:#fff;background:#443d4a;border:0;border-radius:8px;padding:6px 14px;cursor:pointer}button[aria-pressed=true]{background:#ffb3d0;color:#4a1029;font-weight:700}nav i{width:1px;height:20px;background:#5b5262}nav span{color:#c9c0cc}main{overflow:auto;display:flex;gap:14px}.w{flex:none;margin:auto;position:relative;overflow:hidden;background:#fff;box-shadow:0 10px 40px #0008}iframe{border:0;position:absolute;left:0;top:0;transform-origin:0 0}main:not(.both) .w:not(.on){display:none}</style>
+<nav><button data-m="a">你的前端</button><button data-m="b">我的新版</button><button data-m="both">并排</button><button id="sepv" aria-pressed="false" title="你的前端补上假的桌面接口，左侧点「伴奏分离」就能看到">你的前端：能看桌面版才有的页面</button><i></i>
+<select id="size" aria-label="窗口大小"><option value="1440x900">默认窗口 1440×900</option><option value="1920x1080">最大化 1920×1080</option><option value="760x500">最小窗口 760×500</option><option value="360x300">专注聆听小窗 360×300</option></select>
+<button id="fit" aria-pressed="false">缩小到能看全</button><span id="info"></span></nav>
+<main><div class="w" id="a"><iframe title="你的前端" src="http://localhost:17898/"></iframe></div><div class="w" id="b"><iframe title="我的新版" src="v2.0-prototype.html"></iframe></div></main>
+<script>
+const $ = q => document.querySelector(q), main = $("main"), st = { m: "b", size: "1440x900", fit: false };
+try { Object.assign(st, JSON.parse(localStorage.getItem("hamoru.compare") || "{}")); } catch {}
+$("#sepv").onclick = e => { const on = e.currentTarget.getAttribute("aria-pressed") !== "true"; e.currentTarget.setAttribute("aria-pressed", on); $("#a iframe").src = `http://localhost:${on ? 17897 : 17898}/`; if (on && st.m === "b") { st.m = "a"; draw(); } };
+function draw() {
+  const [w, h] = st.size.split("x").map(Number), n = st.m === "both" ? 2 : 1;
+  const k = st.fit ? Math.min(1, (main.clientWidth - (n - 1) * 14) / n / w, main.clientHeight / h) : 1;
+  main.className = st.m === "both" ? "both" : ""; $("#size").value = st.size; $("#fit").setAttribute("aria-pressed", st.fit);
+  document.querySelectorAll("[data-m]").forEach(b => b.setAttribute("aria-pressed", b.dataset.m === st.m));
+  for (const id of ["a", "b"]) { const d = $("#" + id), f = d.firstElementChild; d.classList.toggle("on", id === st.m); d.style.cssText = `width:${w * k}px;height:${h * k}px`; f.style.cssText = `width:${w}px;height:${h}px;transform:scale(${k})`; }
+  $("#info").textContent = k === 1 ? "原大小 100%" : `缩小到 ${Math.round(k * 100)}%`;
+  localStorage.setItem("hamoru.compare", JSON.stringify(st));
+}
+document.querySelectorAll("[data-m]").forEach(b => b.onclick = () => { st.m = b.dataset.m; draw(); });
+$("#size").onchange = e => { st.size = e.target.value; draw(); }; $("#fit").onclick = () => { st.fit = !st.fit; draw(); }; onresize = draw; draw();
+</script></html>
