@@ -12,6 +12,7 @@ sounddevice がないときは available=False を返し、画面は今までの
 
 from __future__ import annotations
 
+import sys
 import threading
 import time
 from pathlib import Path
@@ -24,7 +25,11 @@ try:  # 入っていない環境（更新前のインストーラー版など）
 except Exception:  # noqa: BLE001
     sd = None
 
+from .stretch import stretch
+
 FADE_SEC = 0.012
+CALM_LATENCY = 0.12  # 再生だけのときの余裕（秒）。画面の処理と重なっても途切れない（DEVLOG #115）
+PEAK = 1.0  # 混ぜた音がこれを超えそうなときだけ、なめらかに下げる
 IDLE_RELEASE_SEC = 5.0  # 排他で止めてから、出力先を放すまで
 DEFAULT_LEVELS = {"lead": 1.0, "backing": 1.0, "inst": 0.85}
 
@@ -78,7 +83,7 @@ def list_devices(refresh: bool = False) -> list[dict]:
         d = sd.query_devices(i)
         if d["max_output_channels"] > 0:
             out.append({"name": d["name"], "default": i == ha["default_output_device"],
-                        "samplerate": int(d["default_samplerate"]), "exclusive_allowed": exclusive_allowed(d["name"])})
+                        "samplerate": int(d["default_samplerate"]), "pairs": max(1, d["max_output_channels"] // 2), "exclusive_allowed": exclusive_allowed(d["name"])})
     return out
 
 
@@ -155,6 +160,29 @@ def _read_stem(path: Path, sr: int) -> np.ndarray:
     return np.ascontiguousarray(data)
 
 
+def _read_all(paths: dict[str, Path], sr: int) -> dict[str, np.ndarray]:
+    """トラックを同時に読む（読み込みと変換は numpy の外で動くので、並べると早い）。"""
+    from concurrent.futures import ThreadPoolExecutor
+
+    if len(paths) < 2:
+        return {s: _read_stem(p, sr) for s, p in paths.items()}
+    with ThreadPoolExecutor(len(paths)) as ex:
+        return dict(zip(paths, ex.map(lambda p: _read_stem(p, sr), paths.values())))
+
+
+def _native_rate(paths: dict[str, Path]) -> int:
+    import soundfile as sf
+
+    try:
+        return int(sf.info(str(next(iter(paths.values())))).samplerate)
+    except (StopIteration, OSError, RuntimeError):
+        return 0
+
+
+def _stamp(paths: dict[str, Path], sr: int, k: float) -> tuple:
+    return (sr, k, tuple((s, str(p), p.stat().st_mtime_ns) for s, p in sorted(paths.items())))
+
+
 class Engine:
     def __init__(self) -> None:
         self.lock = threading.RLock()
@@ -174,6 +202,10 @@ class Engine:
         self.playing = False
         self.ended = False
         self.levels = dict(DEFAULT_LEVELS)
+        self.shift: dict[str, int] = {}  # トラックを後ろへずらすフレーム数（録音の試聴で声を合わせる・v2.4）
+        self.epochs: list[dict] = []  # 「どの位置の音が、いつ耳に届くか」。録音を曲に合わせるのに使う（v2.4）
+        self.mic: Any = None  # マイクの返し。frames を渡すと (frames, 2) を返す関数（v2.4）
+        self.sections: list[dict] = []  # ハモリの区間（v2.3）。区間の中だけ backing のオン・オフを決める
         self.muted: dict[str, bool] = {}
         self.cur_gain: dict[str, float] = {}
         self.master = 0.85
@@ -184,14 +216,26 @@ class Engine:
         self.peaks: dict[str, float] = {}
         self._load_no = 0
         self.want = {"device": "", "exclusive": False}
+        self.rate = 1.0  # 選んだ速さ。k は今の stems に掛かっている速さ（録音の試聴では 1 のまま・v2.1）
+        self.k = 1.0
+        self.tight = False  # 録音・マイクの返しでは、遅れを小さくする
+        self.native = 0  # いまの曲の元の標本化周波数（排他モードでは、まずこれで開く）
+        self.gain = 1.0  # 音割れ防止の、いまの倍率
+        self._next: tuple | None = None  # 先に読んでおいた次の曲（stamp, stems）
+        self.late = 0  # 音を作るのが間に合わなかった回数（診断用）
+        self._cb_at = 0.0
+        self._refused: set[int] = set()  # 排他で開けなかった標本化周波数
+        self.pair = 0  # 出力の何組目を使うか（0 = 1/2、1 = 3/4 …）
+        self.pairs = 1
 
     # ---------- 出力先 ----------
     def stream_open(self) -> bool:
         return self.stream is not None
 
-    def configure(self, device: str = "", exclusive: bool = False) -> dict:
+    def configure(self, device: str = "", exclusive: bool = False, pair: int = 0) -> dict:
         with self.lock:
-            self.want = {"device": device or "", "exclusive": bool(exclusive)}
+            self.want = {"device": device or "", "exclusive": bool(exclusive), "pair": int(pair)}
+            self._refused, self._next = set(), None
         with self.io:
             was = self.stream is not None
             self.close()
@@ -205,6 +249,16 @@ class Engine:
             if self.stream is not None and not self._watching:
                 self._watching = True
                 threading.Thread(target=self._watch, daemon=True, name="hamoru-player-idle").start()
+
+    def set_tight(self, on: bool) -> None:
+        """録音・マイクの返しのときだけ、遅れの小さい出し方に替える。"""
+        with self.io:
+            if self.tight == bool(on):
+                return
+            self.tight = bool(on)
+            if self.stream is not None:
+                self.close()
+                self.open()
 
     def _watch(self) -> None:
         while True:
@@ -241,28 +295,33 @@ class Engine:
         info = sd.query_devices(idx)
         tries = []
         if self.want["exclusive"]:
-            for r in dict.fromkeys([int(info["default_samplerate"]), 48000, 44100, 96000]):
+            for r in dict.fromkeys([r for r in (self.native,) if r] + [int(info["default_samplerate"]), 48000, 44100, 96000]):
                 tries.append(("exclusive", r))
         tries.append(("shared", int(info["default_samplerate"])))
         last = ""
         for mode, rate in tries:
             try:
                 extra = sd.WasapiSettings(exclusive=True) if mode == "exclusive" else None
-                st = sd.OutputStream(device=idx, samplerate=rate, channels=2, dtype="float32",
-                                     latency="low", extra_settings=extra, callback=self._callback)
+                pairs = max(1, int(info["max_output_channels"]) // 2)
+                pair = min(max(0, int(self.want.get("pair", 0))), pairs - 1)
+                st = sd.OutputStream(device=idx, samplerate=rate, channels=pairs * 2 if pair else 2, dtype="float32",
+                                     latency="low" if self.tight else CALM_LATENCY, extra_settings=extra, callback=self._callback)
                 st.start()
             except Exception as e:  # noqa: BLE001
                 last = str(e)
                 continue
+            if sys.getswitchinterval() > 0.001:  # 音を作る番が早く回ってくるように
+                sys.setswitchinterval(0.001)
             new_sr = rate
             with self.lock:
                 if self.stems and new_sr != self.sr and self.track_id:
                     # 出力の速さが変わったら読み直す（位置は秒で引き継ぐ）
-                    sec = self.pos / self.sr
+                    sec = self.pos / self.sr * self.k
                     self.sr = new_sr
                     self._reload_locked(sec)
                 self.sr = new_sr
                 self.stream, self.mode, self.device_name = st, mode, info["name"]
+                self.pair, self.pairs = pair, pairs
                 if (mode == "exclusive") == self.want["exclusive"]:
                     self.error = ""
                 elif exclusive_allowed(info["name"]) is False:
@@ -302,15 +361,31 @@ class Engine:
             no = self._load_no
             self.fade_target = 0.0
             self.playing = False
+        self.native = _native_rate(stem_paths)
+        with self.io:  # 排他では、曲と同じ標本化周波数で開き直す（変換しないで出す）
+            if self.stream is not None and self.mode == "exclusive" and self.native and self.native != self.sr and self.native not in self._refused:
+                with self.lock:  # 開き直すときに前の曲を読み直さない
+                    self.stems, self.track_id, self.length, self.pos = {}, None, 0, 0
+                self.close()
         self._ensure_stream()
+        if self.mode == "exclusive" and self.native and self.sr != self.native:
+            self._refused.add(self.native)  # この機器では開けない。毎回試さない
         sr = self.sr
-        stems = {s: _read_stem(p, sr) for s, p in stem_paths.items()}
+        k = 1.0 if ":" in track_id else self.rate
+        with self.lock:
+            nxt, self._next = self._next, None
+        if nxt and nxt[0] == _stamp(stem_paths, sr, k):
+            stems = nxt[1]
+        else:
+            nxt = None
+            stems = stretch(_read_all(stem_paths, sr), k, sr)
         with self.lock:
             if no != self._load_no:  # あとから別の曲が選ばれた
                 return self.status()
             if sr != self.sr:  # 読んでいる間に出力の速さが変わった
-                stems = {s: _read_stem(p, self.sr) for s, p in stem_paths.items()}
-            self.track_id = track_id
+                stems = stretch(_read_all(stem_paths, self.sr), k, self.sr)
+            self.track_id, self.k = track_id, k
+            self.sections, self.shift, self.epochs = [], {}, []
             self._paths = dict(stem_paths)
             self.stems = stems
             self.length = max((len(a) for a in stems.values()), default=0)
@@ -322,17 +397,52 @@ class Engine:
             self.peaks = {}
         return self.status()
 
+    def prefetch(self, stem_paths: dict[str, Path]) -> None:
+        """次の曲を先に読んでおく。終わったらすぐ次が鳴る。"""
+        sr, k = self.sr, self.rate
+        if self.mode == "exclusive" and _native_rate(stem_paths) not in (sr, *self._refused):
+            return  # 出し方が変わる曲は、開き直してから読む
+        stamp = _stamp(stem_paths, sr, k)
+        if self._next and self._next[0] == stamp:
+            return
+        self._next = None
+        stems = stretch(_read_all(stem_paths, sr), k, sr)
+        with self.lock:
+            self._next = (stamp, stems)
+
     def _reload_locked(self, sec: float) -> None:
         paths = getattr(self, "_paths", {})
-        self.stems = {s: _read_stem(p, self.sr) for s, p in paths.items()}
+        self.stems = stretch(_read_all(paths, self.sr), self.k, self.sr)
         self.length = max((len(a) for a in self.stems.values()), default=0)
-        self.pos = min(self.length, int(sec * self.sr))
+        self.pos = min(self.length, int(sec / self.k * self.sr))
+
+    def set_rate(self, rate: float) -> dict:
+        """速さを変える。鳴っている曲は、できあがったところで同じ位置から切り替える。"""
+        rate = round(max(0.5, min(2.0, float(rate))), 2)
+        with self.lock:
+            self.rate = rate
+            tid, paths, sr, no = self.track_id, dict(getattr(self, "_paths", {})), self.sr, self._load_no
+            if not self.stems or self.k == rate or ":" in (tid or ""):
+                return self.status()
+        stems = stretch(_read_all(paths, sr), rate, sr)
+        with self.lock:
+            if no != self._load_no or sr != self.sr or self.rate != rate:  # その間に曲や速さが替わった
+                return self.status()
+            f = self.k / rate
+            self.stems, self.k = stems, rate
+            self.length = max((len(a) for a in stems.values()), default=0)
+            self.pos = min(self.length, int(self.pos * f))
+            if self.pending_seek is not None:
+                self.pending_seek = min(self.length, int(self.pending_seek * f))
+            self.epochs = []
+        return self.status()
 
     def unload(self) -> None:
         with self.lock:
             self._load_no += 1
             self.playing, self.fade, self.fade_target = False, 0.0, 0.0
             self.stems, self.track_id, self.length, self.pos = {}, None, 0, 0
+            self._next = None
 
     # ---------- 操作 ----------
     def play(self) -> dict:
@@ -355,7 +465,7 @@ class Engine:
 
     def seek(self, sec: float) -> dict:
         with self.lock:
-            target = int(max(0.0, min(sec, self.length / self.sr if self.sr else 0)) * self.sr)
+            target = int(max(0.0, min(sec / self.k, self.length / self.sr if self.sr else 0)) * self.sr)
             if self.playing and self.fade > 0:
                 self.pending_seek = target  # 一度フェードアウトしてから移る
                 self.fade_target = 0.0
@@ -364,8 +474,17 @@ class Engine:
             self.ended = False
         return self.status()
 
-    def _target_gain(self, s: str) -> float:
-        return 0.0 if self.muted.get(s) else float(self.levels.get(s, 1.0))
+    def _target_gain(self, s: str, pos: int | None = None) -> float:
+        if s == "backing" and self.sections and pos is not None:
+            t = pos / (self.sr or 48000) * self.k
+            for x in self.sections:
+                if x["start"] <= t < x["end"]:
+                    return self.levels.get(s, 1.0) if x["on"] else 0.0
+        return 0.0 if self.muted.get(s) else self.levels.get(s, 1.0)
+
+    def set_sections(self, sections: list[dict]) -> None:
+        with self.lock:
+            self.sections = list(sections)
 
     def set_stem(self, stem: str, level: float | None = None, muted: bool | None = None) -> None:
         with self.lock:
@@ -379,9 +498,42 @@ class Engine:
             self.master = max(0.0, min(1.5, float(v)))
 
     # ---------- 音を作る（PortAudio のスレッド） ----------
-    def _callback(self, outdata, frames, _time, _status) -> None:  # noqa: ANN001
+    def _callback(self, outdata, frames, tm, _status) -> None:  # noqa: ANN001
         with self.lock:
+            a, run = self.pos, self.playing
+            now = time.perf_counter()
+            if run and self._cb_at and self.stream is not None and now - self._cb_at > self.stream.latency + frames / self.sr:
+                self.late += 1
+            self._cb_at = now if run else 0.0
+            whole = outdata
+            if outdata.shape[1] > 2:  # 3/4 などの組に出す
+                whole.fill(0)
+                outdata = np.zeros((frames, 2), dtype="float32")
             self.render(outdata, frames)
+            if run and tm is not None:
+                self._note(a, min(a + frames, self.length), tm.outputBufferDacTime)
+            if self.mic is not None:
+                m = self.mic(frames)
+                if m is not None:
+                    outdata += m
+                    np.clip(outdata, -1.0, 1.0, out=outdata)
+            if whole is not outdata:
+                whole[:, self.pair * 2: self.pair * 2 + 2] = outdata
+
+    def _note(self, a: int, b: int, dac: float) -> None:
+        """続いている間は 1 つの区間にまとめ、移動・一時停止・音切れで新しい区間にする。base は「位置 0 の時刻」。"""
+        base = dac - a / self.sr
+        e = self.epochs[-1] if self.epochs else None
+        if e and e["end"] == a and abs(e["bases"][-1] - base) < 0.02:
+            e["end"] = b
+            if len(e["bases"]) < 200_000:
+                e["bases"].append(base)
+        elif b > a:
+            self.epochs.append({"start": a, "end": b, "bases": [base], "sr": self.sr})
+
+    def set_shift(self, stem: str, sec: float) -> None:
+        with self.lock:
+            self.shift[stem] = max(0, int(sec * self.sr))
 
     def render(self, out: np.ndarray, frames: int) -> None:
         out.fill(0)
@@ -400,11 +552,14 @@ class Engine:
         lin = np.linspace(0.0, 1.0, frames, dtype="float32")[:, None]
         peaks = {}
         for s, arr in self.stems.items():
-            seg = arr[a:b]
+            d = self.shift.get(s, 0)
+            seg = arr[max(0, a - d):max(0, b - d)]
+            if len(seg) < b - a and a < d < b:  # ずらした分の頭の無音
+                seg = np.concatenate([np.zeros((d - a, 2), dtype="float32"), seg])[: b - a]
             if not len(seg):
                 peaks[s] = 0.0
                 continue
-            g0, g1 = self.cur_gain.get(s, 0.0), self._target_gain(s)
+            g0, g1 = self.cur_gain.get(s, 0.0), self._target_gain(s, a)
             g = g0 + (g1 - g0) * lin[: len(seg)]  # 音量の変化もなめらかに
             part = seg * g
             out[: len(seg)] += part
@@ -412,6 +567,7 @@ class Engine:
             self.cur_gain[s] = g1
         m = self.cur_master + (self.master - self.cur_master) * lin[:, 0]
         self.cur_master = self.master
+        self._limit(out, b, frames, m)
         out *= (ramp * m)[:, None]
         np.clip(out, -1.0, 1.0, out=out)
         self.peaks = peaks
@@ -426,24 +582,43 @@ class Engine:
         if self.pos >= self.length:
             self.playing, self.ended, self.fade, self.fade_target = False, True, 0.0, 0.0
 
+    def _limit(self, out: np.ndarray, b: int, frames: int, m: np.ndarray) -> None:
+        """音割れ防止。この区間と次の区間のいちばん大きい所を見て、超える前からなめらかに下げ、ゆっくり戻す。"""
+        top = max(self.master, float(m[0]), 1e-6)
+        here = float(np.abs(out).max()) * top
+        nxt = np.zeros((frames, 2), dtype="float32")
+        for s, arr in self.stems.items():
+            d = self.shift.get(s, 0)
+            if b >= d:
+                seg = arr[b - d: b - d + frames]
+                nxt[: len(seg)] += seg * self.cur_gain.get(s, 0.0)
+        ahead = float(np.abs(nxt).max()) * top
+        g0 = min(self.gain, PEAK / here if here > PEAK else 1.0)
+        g1 = min(1.0, PEAK / here if here > PEAK else 1.0, PEAK / ahead if ahead > PEAK else 1.0,
+                 g0 + frames / (0.4 * self.sr))
+        if g0 < 1.0 or g1 < 1.0:
+            out *= np.linspace(g0, g1, frames, dtype="float32")[:, None]
+        self.gain = g1
+
     # ---------- 状態 ----------
     def status(self) -> dict[str, Any]:
         with self.lock:
             latency = float(self.stream.latency) if self.stream is not None else 0.0
             sr = self.sr or 48000
             pos = self.pending_seek if self.pending_seek is not None else self.pos
-            t = pos / sr - (latency if self.playing else 0.0)
+            t = (pos / sr - (latency if self.playing else 0.0)) * self.k
             return {
                 "available": available(),
                 "track_id": self.track_id,
                 "playing": self.playing and self.fade_target > 0,
                 "ended": self.ended,
                 "time": max(0.0, t),
-                "duration": self.length / sr if self.length else 0.0,
+                "duration": self.length / sr * self.k if self.length else 0.0,
+                "rate": self.rate,
                 "stems": list(self.stems),
                 "levels": {s: round(self.peaks.get(s, 0.0), 3) for s in self.stems},
                 "output": {"device": self.device_name, "mode": self.mode, "samplerate": sr,
-                           "latency_ms": round(latency * 1000, 1), "open": self.stream is not None,
+                           "latency_ms": round(latency * 1000, 1), "late": self.late, "open": self.stream is not None, "pair": self.pair, "pairs": self.pairs,
                            "want": dict(self.want)},
                 "error": self.error,
                 "now": time.monotonic(),

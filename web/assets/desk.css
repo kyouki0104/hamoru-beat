@@ -1,0 +1,25 @@
+/* デスクトップ歌詞の窓（/desk）。窓は透明で、歌詞だけが浮いて見える。排版の細部は v2/fx.css */
+html,body{margin:0;height:100%;background:transparent;overflow:hidden;user-select:none}
+#desk{position:absolute;inset:0;display:flex;flex-direction:column;border-radius:16px;overflow:hidden;color:#fff;font-weight:800;cursor:move;box-sizing:border-box}
+#bar{flex:none;height:34px;display:flex;align-items:center;justify-content:center;gap:4px;font:400 13px Inter,"Microsoft YaHei UI",sans-serif;background:#ffffff14}
+#bar em{min-width:22px;text-align:center;font-style:normal;font-size:12.5px}
+#bar button{width:30px;height:28px;border:0;padding:0;border-radius:8px;background:none;color:#e9e6ee;display:grid;place-items:center;cursor:pointer}
+#bar button:hover{background:#ffffff22}
+#bar button[aria-pressed=false]{opacity:.45}
+#bar button[aria-pressed=true]{color:var(--ad)}
+#bar svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.lock #bar{visibility:hidden}
+#desk section{flex:1;min-height:0;display:flex;align-items:center;padding:0 24px 6px}
+#desk p{margin:0;line-height:1.35;white-space:nowrap;position:relative;flex:none}
+#desk p i{font-size:.65em;opacity:.8;font-style:normal}
+.shade p{text-shadow:0 1px 3px #000c,0 0 10px #0009}
+#desk .d8{writing-mode:vertical-rl}
+.cover{display:block;width:100%;aspect-ratio:1;border-radius:12px;object-fit:cover;--card3:#2b2833;--mist:#8d8799}
+.cover path{fill:none;stroke-linecap:round}
+.dcv{display:inline-block;width:2.6em;vertical-align:middle;margin-right:.6em}
+.dcv+span{display:inline-block;vertical-align:middle;text-align:left}
+.dv .cover{border-radius:50%;border:.16em solid #17141c;box-sizing:border-box}
+.playing .dv .cover{animation:spin 8s linear infinite}
+#desk .dgs{flex-wrap:nowrap}
+@media (prefers-reduced-motion:reduce){.playing .dv .cover,.geo s{animation:none!important}}
+@media (max-width:320px){#bar :is(em,[data-k=min],[data-k=max],[data-k=lead],[data-k=inst]){display:none}}

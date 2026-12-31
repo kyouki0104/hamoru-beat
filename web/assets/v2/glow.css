@@ -1,0 +1,48 @@
+/* 颜色收拢（文件名叫 glow，但已经不加光）：只管颜色，不动排版。
+   规则（作者要求：不花哨、颜色别太多）：底、卡片、文字都用同一种中性灰；
+   主题色只留给「选中的一项、主播放按钮、进度、主要按钮、当前歌词」，其余一律中性。 */
+[data-theme=dark]{
+  --bg:#141317;--side:#141317;--card:#1e1d22;--card2:#27262c;--card3:#333138;
+  --ink:#f3f1f4;--mist:#a9a6ae;--line:#2f2d34;--glass:#1e1d22;
+  --s1:0 1px 2px #0003;--s2:0 8px 22px #0005}
+html:not([data-theme=dark]){
+  --bg:#faf7f8;--side:#fff;--card:#fff;--card2:#f7f4f5;--card3:#efebed;
+  --ink:#231f22;--mist:#6c666a;--line:#ebe6e8;--glass:#fff;
+  --s1:0 1px 3px #1a14180d;--s2:0 8px 22px #1a14181a}
+/* 不发光：底色是平的，层次只靠明暗和中性的影子 */
+html body{background:var(--bg)!important}
+html #top{background:transparent}
+html .player{background:var(--card);border-color:var(--line)}
+/* 左栏：图标跟文字同色，只有选中的一项带颜色 */
+#side nav button,.tail{color:color-mix(in srgb,var(--ink) 84%,var(--mist))}
+html #side nav [aria-current]{color:var(--accent);background:color-mix(in srgb,var(--fl) 15%,transparent)!important;border-color:transparent!important;box-shadow:none!important}
+html:not([data-theme=dark]) #side nav [aria-current]{background:color-mix(in srgb,var(--fl) 26%,transparent)!important}
+/* 底栏：分轨开关用明暗表示开关，歌手名用灰色 */
+.np small{color:var(--mist)}
+#dock .end>[data-act=flip]:not(.wd)[aria-pressed=true]{color:var(--ink);background:var(--card3);border-color:transparent;box-shadow:none}
+/* 提示条和标签 */
+.oldb{background:var(--card);border-color:var(--line)}
+.oldb>span{background:var(--card3);color:var(--ink)}
+/* 主按钮：纯色，不发光 */
+html .btn.pri:not(:disabled){background:var(--fill);box-shadow:none}
+html .ico.big,html .seg [aria-pressed=true]{box-shadow:none!important}
+html .player>.cover{box-shadow:none}
+/* 小标签、统计数字、类型标签、播放模式：中性 */
+.dev i,.sec i,.hst,.hst2,.md small{color:var(--mist)}
+html #dock .md{color:color-mix(in srgb,var(--ink) 80%,var(--mist))!important}
+.nums strong{color:var(--ink)}
+.ready{color:var(--mist);border-bottom-color:transparent}
+.tag{background:var(--card3);color:var(--mist)}
+html #dock .end [aria-pressed=true]{color:var(--ink)!important}
+/* 标题和说明里的小图标：装饰用，不带主题色 */
+:is(.st3,.mx,.pan h3,.sub,.cb,.rgb,.opt>b,.drop,.tw,.set b,.setg h3,.tstat,.tools h3,.dz,.gdc h3,.ready2 .tag,.liveg h3,.dialog h2,.dps) svg,.page.wide h1.row>svg{color:var(--mist)}
+html :is(.liveg aside .card h3,.lsec h3,.lset2 h3){color:var(--ink)}
+.st4 strong,.job strong{color:var(--ink)}
+.fullly header small{color:var(--mist)}
+/* 播放页 */
+html .pcov img.cover{box-shadow:0 0 0 1px var(--line),var(--s2)!important}
+html .sw{box-shadow:none!important}
+html .playp :is(.art,.mxh b,.pro,.mx output){color:var(--mist)}
+html .playp :is(.mxh b,.mx output){color:var(--ink)}
+html .lyt .four .btn.line{color:var(--ink);background:var(--card2);border-color:var(--line)}
+.btn.grd,.btn.grd:not(:disabled):hover{color:var(--on)}

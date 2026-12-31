@@ -273,7 +273,12 @@ def serve(models_dir: str) -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) >= 2 and sys.argv[1] == "--serve":
+    if len(sys.argv) == 4 and sys.argv[1] == "--download":  # モデルだけ先に落とす（v2.0）。進み具合は tqdm の表示を親が読む
+        from audio_separator.separator import Separator
+
+        Separator(log_level=logging.WARNING, model_file_dir=sys.argv[2]).download_model_files(sys.argv[3])
+        print("@@done", flush=True)
+    elif len(sys.argv) >= 2 and sys.argv[1] == "--serve":
         serve(sys.argv[2])
     else:
         try:

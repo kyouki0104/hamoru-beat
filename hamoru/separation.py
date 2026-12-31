@@ -363,15 +363,18 @@ def _loop() -> None:
             else:
                 _run_job(track_id, options)
         except Cancelled:
-            library.delete_track(track_id)  # 消すときに使用中だったファイルの残りも片づける
+            _drop(track_id, options)  # 消すときに使用中だったファイルの残りも片づける
         except Exception as e:  # 1曲の失敗でキュー全体を止めない
             if track_id in _cancelled:
                 stop_worker()  # 止めた worker が完全に終わるのを待ってから消す
-                library.delete_track(track_id)
+                _drop(track_id, options)
                 continue
             traceback.print_exc()
             try:
-                library.update_meta(track_id, status="error", error=str(e), step="エラー")
+                if options.get("again"):  # もとの曲は、そのまま歌えるように戻す
+                    library.update_meta(track_id, status="done", progress=100, step="完了", sep_error=str(e))
+                else:
+                    library.update_meta(track_id, status="error", error=str(e), step="エラー")
             except Exception:
                 pass
         finally:
@@ -379,6 +382,16 @@ def _loop() -> None:
                 _current = None
                 _cancelled.discard(track_id)
             _jobs.task_done()
+
+
+def _drop(track_id: str, options: dict) -> None:
+    if options.get("again"):  # 取り込み済みの曲を分けている途中でやめた。曲は消さない
+        try:
+            library.update_meta(track_id, status="done", progress=100, step="完了")
+        except (OSError, ValueError):
+            pass
+    else:
+        library.delete_track(track_id)
 
 
 def _run_job(track_id: str, options: dict) -> None:
@@ -416,7 +429,7 @@ def _run_job(track_id: str, options: dict) -> None:
         elif kind == "engine":
             library.update_meta(track_id, engine=msg["engine"])
         elif kind == "done":
-            library.update_meta(track_id, stems=msg["stems"], timings=msg.get("timings", {}), worker_reused=reused)
+            library.update_meta(track_id, stems=msg["stems"], timings=msg.get("timings", {}), worker_reused=reused, raw=False)
             finished = True
             break
         elif kind == "error":
@@ -442,6 +455,11 @@ def _finish(track_id: str) -> None:
         library.update_meta(track_id, key=None, key_error=str(e))
     _check(track_id)
     meta = library.read_meta(track_id)
+    opts = meta.get("options") or {}
+    if opts.get("level"):
+        from .extras import level_stems
+
+        level_stems(track_id)
     timings = dict(meta.get("timings") or {})
     timings["analysis"] = round(time.perf_counter() - t0, 1)
     library.update_meta(track_id, timings=timings)
@@ -453,6 +471,16 @@ def _finish(track_id: str) -> None:
         auto_fill(track_id)
     except Exception as e:
         library.update_meta(track_id, match={"status": "error", "error": str(e)[:200]})
+    if opts.get("export"):
+        from .extras import export_stems
+
+        try:
+            library.update_meta(track_id, exported=export_stems(track_id, opts["export"]))
+        except OSError as e:
+            library.update_meta(track_id, export_error=str(e)[:200])
+            return  # 書き出せなかったときは、曲庫から消さない
+        if not opts.get("keep", True):
+            library.delete_track(track_id)
 
 
 def preset_models(quality: str) -> dict[str, str]:

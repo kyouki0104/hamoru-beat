@@ -38,6 +38,8 @@ class WindowsBackend:
         self._c = self._player.SystemMediaTransportControls
         self._c.IsPlayEnabled = True
         self._c.IsPauseEnabled = True
+        self._c.IsNextEnabled = True  # 前の曲・次の曲（v2.1・DEVLOG #94）
+        self._c.IsPreviousEnabled = True
         self._on_button = lambda _s, a: on_button(str(a.Button))
         self._on_seek = lambda _s, a: on_seek(a.RequestedPlaybackPosition.TotalSeconds)
         self._c.ButtonPressed += self._on_button
@@ -85,7 +87,9 @@ class WindowsBackend:
 class Reporter:
     """再生エンジンの状態を見て、変わったところだけを知らせる。"""
 
-    def __init__(self, engine: Any, read_meta: Callable[[str], dict], clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(self, engine: Any, read_meta: Callable[[str], dict], clock: Callable[[], float] = time.monotonic,
+                 jump: dict[str, Callable[[], Any]] | None = None) -> None:
+        self.jump = jump or {}
         self.engine, self.read_meta, self.clock = engine, read_meta, clock
         self.backend: Any = None
         self._track: str | None = None
@@ -94,9 +98,15 @@ class Reporter:
         self._pos, self._at, self._meta_at = 0.0, 0.0, 0.0
 
     def on_button(self, name: str) -> None:
-        act = {"Play": self.engine.play, "Pause": self.engine.pause}.get(name)
+        act = {"Play": self.engine.play, "Pause": self.engine.pause, **self.jump}.get(name)
         if act:  # 出力先を開くのに時間がかかることがあるので、Windows の呼び出しを待たせない
-            threading.Thread(target=act, daemon=True).start()
+            def run() -> None:
+                try:
+                    act()
+                except Exception as e:  # noqa: BLE001  次の曲がないときなど
+                    log.info("%s: %s", name, e)
+
+            threading.Thread(target=run, daemon=True).start()
 
     def on_seek(self, sec: float) -> None:
         self.engine.seek(sec)
@@ -152,8 +162,9 @@ def _run(rep: Reporter) -> None:
 
 
 def start() -> None:
-    from . import library, player
+    from . import jukebox, library, player
 
     if player.available():
-        threading.Thread(target=_run, args=(Reporter(player.engine, library.read_meta),), daemon=True,
+        threading.Thread(target=_run, args=(Reporter(player.engine, library.read_meta,
+                                                       jump={"Next": jukebox.box.next, "Previous": jukebox.box.prev}),), daemon=True,
                          name="hamoru-nowplaying").start()

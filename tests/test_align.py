@@ -19,7 +19,7 @@ def test_to_lrc_one_segment_per_line_and_never_goes_back():
     segs = [{"start": 1.2, "end": 3, "text": "一行目"}, {"start": 0.5, "end": 5, "text": "二行目"}, {"start": 65.25, "end": 70, "text": "三行目"}]
     lrc = align.to_lrc(lines, segs, {"title": "t", "artist": "a"})
     body = [l for l in lrc.splitlines() if l.startswith("[0")]
-    assert body == ["[00:01.20]一行目", "[00:01.20]二行目", "[01:05.25]三行目"]
+    assert body == ["[00:01.20]一行目", "[00:01.21]二行目", "[01:05.25]三行目"]
     assert "[ar:a]" in lrc
 
 

@@ -161,7 +161,7 @@ class Engine {
   async load(track) {
     this.stop(true);
     const ctx = this.ensureCtx();
-    this.buffers = {}; this.muted = {};
+    this.buffers = {};  // ミュートは前の曲のまま（v2.1・DEVLOG #94）
     await Promise.all(track.stems.map(async s => {
       const ab = await (await fetch(`/api/tracks/${track.id}/stems/${s}`)).arrayBuffer();
       this.buffers[s] = await ctx.decodeAudioData(ab);
@@ -198,9 +198,9 @@ class Engine {
   toggle() { this.playing ? this.stop() : this.play(); }
   seek(t) { const was = this.playing; this.stop(); this.offset = Math.max(0, Math.min(t, this.duration)); if (was) this.play(); }
   applyGain(s) { if (this.gains[s]) this.gains[s].gain.setTargetAtTime(this.muted[s] ? 0 : this.levels[s], this.ctx.currentTime, 0.015); }
-  setLevel(s, v) { this.levels[s] = v; this.applyGain(s); }
-  setMuted(s, m) { this.muted[s] = m; this.applyGain(s); }
-  setMaster(v) { this.ensureCtx(); this.master.gain.value = v; }
+  setLevel(s, v) { this.levels[s] = v; this.applyGain(s); savePlayback({ levels: { [s]: v } }); }
+  setMuted(s, m) { this.muted[s] = m; this.applyGain(s); savePlayback({ muted: { [s]: m } }); }
+  setMaster(v) { this.ensureCtx(); this.master.gain.value = v; savePlayback({ master: v }); }
   level(s) {
     const a = this.analysers[s]; if (!a || !this.playing) return 0;
     const d = new Float32Array(a.fftSize); a.getFloatTimeDomainData(d);
@@ -210,6 +210,7 @@ class Engine {
 }
 let engine = new Engine();
 
+function savePlayback(json) { api("/api/playback", { json }).catch(() => {}); }  // Web Audio で鳴らしているときの音量の記憶（v2.1）
 // v1.6：Python 側で再生するエンジン（高音質・出力先を選べる・DEVLOG #80）。Engine と同じ使い方。
 // 音は Python（sounddevice）が出し、画面は位置を問い合わせて、その間を自分の時計でなめらかにつなぐ。
 class NativeEngine {
@@ -227,15 +228,41 @@ class NativeEngine {
     this.q = this.q.then(() => api("/api/player/cmd", { json })).then(st => { this.busy--; if (st && !this.busy) this.sync(st, 0); })
       .catch(e => { this.busy--; toast("再生の操作に失敗しました: " + e.message, true); });
   }
+  // Python 側が次の曲へ進んだとき、画面もその曲に合わせる（v2.1・DEVLOG #94）
+  async follow(st) {
+    const no = ++this.loadNo;
+    this.following = true;
+    try {
+      const t = await api(`/api/tracks/${st.track_id}`);
+      if (no !== this.loadNo) return;
+      const onPlayer = location.hash.startsWith("#/player/");
+      state.track = t; pitchHist.length = 0;
+      this.buffers = Object.fromEntries(st.stems.map(s => [s, true])); this.duration = st.duration;
+      this.playing = !!st.playing; this.setPos(st.time);
+      updateNowPlaying(); await loadLyrics(); onEngineChange();
+      if (onPlayer && state.track?.id === t.id) location.hash = `#/player/${t.id}`;
+    } finally { this.following = false; }
+  }
   sync(st, rtt) {
+    if (this.following) return;
+    if (st.track_id && state.track && st.track_id !== state.track.id && Object.keys(this.buffers).length) { this.follow(st).catch(() => {}); return; }
     if (st.track_id && !this.buffers[st.stems?.[0]]) return;  // 別の曲を読み込み中
     this.peaks = st.levels || {};
+    if (st.prefs) this.adopt(st.prefs);
     const was = this.playing;
     this.playing = !!st.playing;
     const est = st.time + (st.playing ? rtt / 2000 : 0), diff = est - this.time;
     if (!this.playing || Math.abs(diff) > 0.15) this.setPos(est);
     else this.pos += diff * 0.3;  // 少しずつ合わせて、歌詞がガクッと動かないように
     if (was !== this.playing) onEngineChange();
+  }
+  // ショートカットやトレイで変えた音量・ミュートを画面に合わせる（v2.2・DEVLOG #95）
+  adopt(p) {
+    const muted = Object.keys(STEMS).some(s => !!this.muted[s] !== !!p.muted[s]);
+    for (const s of Object.keys(STEMS)) this.muted[s] = !!p.muted[s];
+    if (muted) { syncQuick(); syncMixer(); }
+    const m = $("#master"), v = Math.round(p.master * 100);
+    if (m && document.activeElement !== m && Number(m.value) !== v) { m.value = v; syncRange(m); }
   }
   async poll() {
     const t0 = performance.now();
@@ -244,8 +271,8 @@ class NativeEngine {
   }
   async load(track) {
     const no = ++this.loadNo;
-    this.playing = false; this.buffers = {}; this.muted = {};
-    const st = await api("/api/player/load", { json: { track_id: track.id, levels: this.levels, muted: {} } });
+    this.playing = false; this.buffers = {};
+    const st = await api("/api/player/load", { json: { track_id: track.id, context: state.tracks.filter(t => t.status === "done").map(t => t.id) } });
     if (no !== this.loadNo) return;  // あとから別の曲が選ばれた
     this.buffers = Object.fromEntries(st.stems.map(s => [s, true]));
     this.duration = st.duration; this.setPos(0);
@@ -383,7 +410,7 @@ function tickOnce() {
   if (idx !== lastLine) { lastLine = idx; highlightLine(idx); }
   fillLine(t, idx);
   const now = performance.now();
-  if (now - lastSent > 120) { lastSent = now; live.send({ type: "state", t, playing: engine.playing, line: idx, offset: userOffset() }); }
+  if (now - lastSent > 120) { lastSent = now; live.send({ type: "state", track_id: state.track?.id, t, playing: engine.playing, line: idx, offset: userOffset() }); }
 }
 
 // 音程ガイドは v1.2 では、たたんだ状態が初期設定（v1.5 で旋律の表示と採点をつけて作り直す・DEVLOG #29）
@@ -433,7 +460,7 @@ function highlightLine(idx) {
 async function loadLyrics() {
   if (!state.track) return;
   state.lyrics = await api(`/api/tracks/${state.track.id}/lyrics?lang=${state.settings.language}`);
-  live.send({ type: "lyrics", title: state.track.title, artist: state.track.artist, lines: state.lyrics.lines, offset: state.lyrics.offset });
+  live.send({ type: "lyrics", track_id: state.track.id, title: state.track.title, artist: state.track.artist, lines: state.lyrics.lines, offset: state.lyrics.offset });
   lastLine = -2;
 }
 
@@ -1700,7 +1727,12 @@ async function startUpdate() {
   $("#deviceChip").innerHTML = `<div class="avatar">${icon("chip")}</div><div><b>${d.cuda ? "GPU で処理" : "CPU で処理"}</b><span>${esc(d.cuda ? d.gpu_name || "NVIDIA GPU" : "GPU なし")}</span></div>`;
   // v1.6：sounddevice があれば Python 側で再生する。なければ今までどおり Web Audio（DEVLOG #80）
   try { if ((await api("/api/player")).available) engine = new NativeEngine(); } catch {}
-  live.connect(); engine.setMaster(0.85);
+  live.connect();
+  try {  // 前に閉じたときの音量・ミュート（v2.1・DEVLOG #94）
+    const p = await api("/api/playback");
+    Object.assign(engine.levels, p.levels); engine.muted = { ...p.muted };
+    engine.setMaster(p.master); $("#master").value = Math.round(p.master * 100); syncQuick();
+  } catch { engine.setMaster(0.85); }
   await refreshTracks(); await route();
   requestAnimationFrame(tick);
   setTimeout(() => checkUpdate(), 4000);  // 起動の邪魔をしないよう少し待ってから
