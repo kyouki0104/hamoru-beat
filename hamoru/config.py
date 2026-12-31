@@ -75,10 +75,17 @@ GPU_MODEL_PRESETS: dict[str, dict] = {
     },
 }
 
+# AMD（DirectML）用。RoFormer は動かせないので、品質は同じ MDX-Net の重なりとノイズ除去で変える（DEVLOG #125）。
+DML_MODEL_PRESETS: dict[str, dict] = {
+    "low": {"vocals": "UVR-MDX-NET-Inst_HQ_4.onnx", "karaoke": "UVR_MDXNET_KARA_2.onnx", "overlap": 0.1, "denoise": False},
+    "medium": {"vocals": "UVR-MDX-NET-Inst_HQ_4.onnx", "karaoke": "UVR_MDXNET_KARA_2.onnx", "overlap": 0.25, "denoise": False},
+    "high": {"vocals": "UVR-MDX-NET-Inst_HQ_4.onnx", "karaoke": "UVR_MDXNET_KARA_2.onnx", "overlap": 0.5, "denoise": True},
+}
+
 DEFAULT_SETTINGS: dict[str, Any] = {
     "language": "ja",  # 訳詞の言語（ja / zh）
     "ui_lang": "ja",  # v1.4：画面の言語（ja / zh / en）
-    "device": "auto",  # auto / cuda / cpu
+    "device": "auto",  # auto / dml / cpu
     "quality": "medium",
     "mode": "harmony",  # harmony（ハモリ残し）/ inst（完全インスト）/ three（3トラック）
     "theme": {"mode": "dark", "accent": "sakura"},

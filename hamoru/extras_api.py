@@ -12,7 +12,7 @@ from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
-from . import background, config, extras, furigana, importer, library, playlists, plays, qr, separation, stage
+from . import background, config, dml, extras, furigana, importer, library, playlists, plays, qr, separation, stage
 
 router = APIRouter()
 
@@ -168,22 +168,33 @@ def stop_move() -> dict:
     return move_state()
 
 
+# ---------- AMD の GPU（#125） ----------
+@router.get("/api/dml")
+def get_dml() -> dict:
+    return dml.status()
+
+
+@router.post("/api/dml")
+def install_dml() -> dict:
+    return dml.install()
+
+
 # ---------- モデル ----------
 @router.get("/api/models")
-def get_models() -> list[dict]:
-    return extras.model_files()
+def get_models(device: str = "auto") -> list[dict]:
+    return extras.model_files(device)
 
 
 @router.post("/api/models/{mid}")
-def get_model(mid: str) -> list[dict]:
-    extras.download_model(mid)
-    return extras.model_files()
+def get_model(mid: str, device: str = "auto") -> list[dict]:
+    extras.download_model(mid, device)
+    return extras.model_files(device)
 
 
 @router.delete("/api/models/{mid}")
-def cancel_model(mid: str) -> list[dict]:
-    extras.cancel_model(mid)
-    return extras.model_files()
+def cancel_model(mid: str, device: str = "auto") -> list[dict]:
+    extras.cancel_model(mid, device)
+    return extras.model_files(device)
 
 
 @router.post("/api/separation/release/memory")

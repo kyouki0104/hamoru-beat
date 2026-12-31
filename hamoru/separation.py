@@ -18,6 +18,7 @@ v1.1 から worker は常駐し、読み込んだモデルを次の曲でも使�
 from __future__ import annotations
 
 import json
+import logging
 import os
 import queue
 import subprocess
@@ -27,7 +28,7 @@ import time
 import traceback
 from pathlib import Path
 
-from . import library
+from . import dml, library
 from .config import MAX_DURATION_SEC, MODEL_PRESETS, MODELS_DIR, PROJECT_ROOT
 
 _jobs: "queue.Queue[tuple[str, dict]]" = queue.Queue()
@@ -67,6 +68,15 @@ def detect_devices() -> dict:
     except Exception:
         pass
     return info
+
+
+def resolve(device: str) -> str:
+    """実際に使う装置：auto（NVIDIA、なければ CPU）/ dml（AMD）/ cpu。"""
+    if device == "cpu":
+        return "cpu"
+    if dml.usable() and (device == "dml" or not detect_devices()["cuda"]):
+        return "dml"
+    return "auto"
 
 
 def audio_duration(path: Path) -> float:
@@ -166,7 +176,9 @@ class WorkerProcess:
         env = os.environ.copy()
         env["PYTHONIOENCODING"] = "utf-8"  # Windows の既定コードページによる文字化けを防ぐ（DEVLOG #12）
         if device == "cpu":
-            env["CUDA_VISIBLE_DEVICES"] = ""
+            env["CUDA_VISIBLE_DEVICES"] = "-1"  # Windows では空の値だと無視される（#125）
+        elif device == "dml":
+            env.update(dml.worker_env())
         self.proc = subprocess.Popen(
             [sys.executable, "-m", "hamoru.separate_worker", "--serve", str(MODELS_DIR)],
             cwd=str(PROJECT_ROOT),
@@ -318,7 +330,7 @@ _reader = None
 
 def _get_worker(device: str) -> WorkerProcess:
     global _worker, _reader
-    want = "cpu" if device == "cpu" else "auto"
+    want = resolve(device)
     if _worker is not None and (not _worker.alive() or _worker.device != want):
         _worker.close()
         _worker = None
@@ -434,6 +446,11 @@ def _run_job(track_id: str, options: dict) -> None:
             break
         elif kind == "error":
             raise RuntimeError(msg.get("message") or "分離に失敗しました")
+    if not finished and worker.device == "dml" and track_id not in _cancelled:
+        # AMD のドライバーごと落ちると、プロセスの中では受け止められない。CPU で 1 度だけやり直す（#125）
+        logging.getLogger("hamoru").error("DirectML の分離プロセスが落ちたため、CPU でやり直します")
+        worker.close()
+        return _run_job(track_id, {**options, "device": "cpu"})
     if not finished:
         stop_worker()
         raise RuntimeError("分離プロセスが途中で終了しました（data/logs/separation.log を確認してください）")

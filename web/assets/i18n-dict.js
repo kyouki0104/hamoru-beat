@@ -744,6 +744,8 @@ window.HAMORU_DICT = {
   "分け直しの途中ではありません": ["现在没有在重新分离", "Not re-separating right now"],
   "この書体は読み込めませんでした": ["读不了这个字体文件", "Couldn't read this font"],
   "配信用歌詞の設定が正しくありません": ["投屏歌词的设置不正确", "Invalid live lyrics settings"],
+  "AMD の GPU が見つかりません": ["没有检测到 AMD 显卡", "No AMD GPU found"],
+  "AMD 用の部品を入れられませんでした。ネットワークを確かめて、もう一度試してください": ["AMD 组件没有装上，请检查网络后再试一次", "Couldn't install the AMD component. Check your network and try again"],
   "画像は 8 MB までです": ["图片最大 8 MB", "Images can be up to 8 MB"],
   "背景の動画は 40 MB までです": ["背景视频最大 40 MB", "Background videos can be up to 40 MB"],
   "区間の時間が正しくありません": ["段落的时间不正确", "Invalid section times"],

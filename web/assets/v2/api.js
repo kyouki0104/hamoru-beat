@@ -2,7 +2,7 @@
    做法：每一项都记着「上次和后端一致时的样子」（镜子）。画面改了 S → 和镜子不同 → 送出去；后端变了 → 写进 S 和镜子。
    所以页面里的按钮只管改 S，不用各自写请求。 */
 const E = { tid: null, t: 0, at: 0, run: false, rate: 1 };   // 播放器现在的曲子和时钟
-const SY = { gpu: false, dev: "CPU", ver: "", data: "", library: "", env: "", models: "", ready: false }, RM = {}, LOGS = { app: "", sep: "", client: "" };
+const SY = { gpu: false, dev: "CPU", ver: "", data: "", library: "", env: "", models: "", ready: false, amd: { gpu: "", ready: false, running: false, error: "" } }, RM = {}, LOGS = { app: "", sep: "", client: "" };
 const RS = { state: "idle", paused: false, count: 0, time: 0, begin: 0, peak: 0, clipped: false, midi: null, last: null, msg: "" };
 const winApi = () => window.pywebview?.api;
 
@@ -76,10 +76,28 @@ let lyWs = null; const relayLy = (d, s) => { const go = () => { lyWs.send(JSON.s
 
 /* ---------- 原唱的音高 ---------- */
 let pitchMid = 60, sungAt = [];
-let pitchDone = null; const pitchLoad = async s => { sungAt = []; pitchDone = null; if (!s.has?.lead) return; const d = await api(`/api/tracks/${s.tid}/pitch`).catch(() => null); if (!d || cur() !== s) return; notes.length = 0; let st = -1, v = 0, n = 0; const end = i => { if (st >= 0 && (i - st) * d.hop > .09) notes.push({ a: st * d.hop, b: i * d.hop, n: v / n + (s.ks || 0) }); st = -1; };
-  d.midi.forEach((m, i) => { if (m === null || m === undefined || !(m > 0)) return end(i); if (st >= 0 && Math.abs(m - v / n) > .7) end(i); if (st < 0) { st = i; v = n = 0; } v += m; n++; }); end(d.midi.length); const o = notes.map(x => x.n).sort((a, b) => a - b); pitchMid = o.length ? o[o.length >> 1] : 60; pitchDone = s; draw(); };
-const PX = 62, ny = n => 112 - (n - pitchMid) * 7, nm = n => NN[(Math.round(n) % 12 + 12) % 12] + (Math.floor(Math.round(n) / 12) - 1);
-const pitchSvg = (id, fit) => notes.length || S.pmicOn || S.recOpen ? `<svg viewBox="0 0 900 220" preserveAspectRatio="${fit ? "none" : "xMidYMid slice"}" role="img" aria-label="音高图，横条是原唱，线是你唱的"><g id="${id}">${notes.map(o => `<rect x="${(o.a * PX).toFixed(1)}" y="${ny(o.n).toFixed(1)}" width="${((o.b - o.a) * PX).toFixed(1)}" height="${fit ? S.pl1 * 220 / S.ph1 : S.pl1}" rx="${S.pl1 / 2}" fill="${S.pc1}"/>`).join("")}<path id="${id}p" fill="none" stroke="${S.pc2}" stroke-width="${S.pw1}" ${fit ? `vector-effect="non-scaling-stroke"` : ""}/></g><path d="M${fit ? 150 : 330} 0V220" stroke="${S.pc3}" ${fit ? `vector-effect="non-scaling-stroke" stroke-width="2"` : ""}/></svg><div class="pnow"><small>现在的音高</small><b id="${id}n">–</b></div>` : `<p class="pnl">${cur().has?.lead && pitchDone === cur() ? "这条人声里没有找到清楚的旋律；打开跟唱可以看自己的音高。" : cur().has?.lead ? "正在读取原唱的音高，第一次要等一会儿…" : "这首歌没有原唱分轨，看不到旋律；打开跟唱可以看自己的音高。"}</p>`;
+/* 每 20 毫秒一个音高 → 一条条音符。颤音、滑音和换气不切开；音高稳定地变了才算下一个音（DEVLOG #126） */
+const midOf = a => { const b = [...a].sort((x, y) => x - y); return b[b.length >> 1]; };
+const toNotes = (midi, hop) => {
+  const m = midi.map(v => v > 0 ? v : 0), F = s => Math.round(s / hop), out = [];
+  for (let i = 0, last = -1; i < m.length; i++) if (m[i]) { if (last >= 0 && i - last > 1 && i - last <= F(.16) && Math.abs(m[i] - m[last]) < 3) m.fill(m[last], last + 1, i); last = i; }
+  const q = m.map((v, i) => v && midOf(m.slice(Math.max(0, i - 4), i + 5).filter(Boolean)));
+  const hold = F(.1); let st = -1, ref = 0, off = 0;
+  const end = i => { if (st >= 0 && i > st) out.push({ a: st, b: i, n: midOf(q.slice(st, i)) }); st = -1; off = 0; };
+  q.forEach((v, i) => {
+    if (!v) return end(i);
+    if (st < 0) { st = i; ref = v; return; }
+    if (Math.abs(v - ref) <= .8) { off = 0; ref += (v - ref) / Math.min(i - st + 1, 25); return; }
+    if (++off >= hold) { const at = i - off + 1; end(at); st = at; ref = midOf(q.slice(at, i + 1)); }
+  }); end(q.length);
+  /* 太短的碎片并进挨着的、音高最近的音；孤零零的就不画 */
+  for (let i = 0; i < out.length; i++) { const o = out[i]; if (o.b - o.a >= F(.14)) continue; const l = out[i - 1], r = out[i + 1], dl = l && o.a - l.b <= F(.06) ? Math.abs(l.n - o.n) : 99, dr = r && r.a - o.b <= F(.06) ? Math.abs(r.n - o.n) : 99; if (Math.min(dl, dr) <= 2.5) { if (dl <= dr) l.b = o.b; else r.a = o.a; } else if (o.b - o.a >= F(.1)) continue; out.splice(i--, 1); }
+  const r = []; for (const o of out) { const l = r.at(-1); if (l && o.a - l.b <= F(.22)) { if (Math.abs(o.n - l.n) < .8) { l.n = (l.n * (l.b - l.a) + o.n * (o.b - o.a)) / (l.b - l.a + o.b - o.a); l.b = o.b; continue; } l.b = o.a; } r.push({ ...o }); }
+  return r.map(o => ({ a: o.a * hop, b: o.b * hop, n: o.n }));
+};
+let pitchDone = null; const pitchLoad = async s => { sungAt = []; pitchDone = null; if (!s.has?.lead) return; const d = await api(`/api/tracks/${s.tid}/pitch`).catch(() => null); if (!d || cur() !== s) return; notes.length = 0; for (const o of toNotes(d.midi, d.hop)) notes.push({ ...o, n: o.n + (s.ks || 0) }); pitchMid = notes.length ? midOf(notes.map(x => x.n)) : 60; pitchDone = s; draw(); };
+const PX = 110, ny = n => 112 - (n - pitchMid) * 7, nm = n => NN[(Math.round(n) % 12 + 12) % 12] + (Math.floor(Math.round(n) / 12) - 1);
+const pitchSvg = (id, fit) => notes.length || S.pmicOn || S.recOpen ? `<svg viewBox="0 0 900 220" preserveAspectRatio="${fit ? "none" : "xMidYMid slice"}" role="img" aria-label="音高图，横条是原唱，线是你唱的"><g id="${id}">${notes.map(o => `<rect x="${(o.a * PX).toFixed(1)}" y="${ny(o.n).toFixed(1)}" width="${((o.b - o.a) * PX).toFixed(1)}" height="${fit ? S.pl1 * 220 / S.ph1 : S.pl1}" rx="${S.pl1 / 2}" ry="${(fit ? S.pl1 * 220 / S.ph1 : S.pl1) / 2}" fill="${S.pc1}"/>`).join("")}<path id="${id}p" fill="none" stroke="${S.pc2}" stroke-width="${S.pw1}" ${fit ? `vector-effect="non-scaling-stroke"` : ""}/></g><path d="M${fit ? 150 : 330} 0V220" stroke="${S.pc3}" ${fit ? `vector-effect="non-scaling-stroke" stroke-width="2"` : ""}/></svg><div class="pnow"><small>现在的音高</small><b id="${id}n">–</b></div>` : `<p class="pnl">${cur().has?.lead && pitchDone === cur() ? "这条人声里没有找到清楚的旋律；打开跟唱可以看自己的音高。" : cur().has?.lead ? "正在读取原唱的音高，第一次要等一会儿…" : "这首歌没有原唱分轨，看不到旋律；打开跟唱可以看自己的音高。"}</p>`;
 const pitchMove = (id, on) => { const g = $("#" + id); if (!g) return; const t = S.p * cur().d; g.setAttribute("transform", `translate(${((S.ppos === "底部" && id === "pg" ? 150 : 330) - t * PX).toFixed(1)} 0)`); const h = $("#" + id + "p"); if (h && on && h._n !== sungAt.length) { h._n = sungAt.length; let last = -9; h.setAttribute("d", sungAt.slice(-400).map(([a, n]) => { const c = a - last < .35 && a >= last ? "L" : "M"; last = a; return `${c}${(a * PX).toFixed(1)} ${(ny(n) + S.pl1 / 2).toFixed(1)}`; }).join("")); } const o = notes.find(o => t >= o.a && t <= o.b), v = on && RS.midi ? RS.midi : o?.n; $(`#${id}n`).textContent = v ? nm(v) : "–"; };
 /* 唱的音高：差八度也画到旋律附近 */
 const sing = () => { if (!RS.midi || !E.run) return; const t = S.p * cur().d, o = notes.find(o => t >= o.a - .1 && t <= o.b + .1), m = o ? o.n : pitchMid; let v = RS.midi; while (v - m > 6) v -= 12; while (m - v > 6) v += 12; if (sungAt.length && t < sungAt.at(-1)[0] - 1) sungAt = []; sungAt.push([t, v]); };
@@ -159,6 +177,7 @@ const SYNC = [
   async () => { const j = JSON.stringify(aoOut()); if (j === M.ao) return; M.ao = j; sent++; const r = await post("/api/audio/output", JSON.parse(j)); S.aerr = r.error || ""; aoPairs(); if (r.error) toast(jaTxt(r.error)); draw(); },
   async () => { const j = JSON.stringify(recOut()); if (j === M.rec) return; const a = JSON.parse(M.rec), b = JSON.parse(j), p = {}; M.rec = j; for (const k in b) if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) p[k] = b[k]; await post("/api/record/prefs", p); },
   async () => { const b = {}; if (S.rem !== M.rem) b.on = M.rem = S.rem; if (S.remR !== M.remR) b.volume = M.remR = S.remR; if (Object.keys(b).length) { remIn(await post("/api/remote", b)); draw(); } },
+  async () => { if (M.mdev !== mdevNow() && !Object.keys(S.mdl).length) await modLoad(); },
   async () => { await boardSync(); }, async () => { await mixSync(); }, async () => { await micSync(); },
 ];
 Object.assign(A, {
@@ -186,10 +205,16 @@ const aoPairs = () => { const d = aoDev.find(x => S.ao === "系统默认输出" 
 let aoDev = []; const aoLoad = async (refresh, first) => { const d = await api("/api/audio/devices" + (refresh ? "?refresh=true" : "")); aoDev = d.devices; OUTS.length = 0; OUTS.push("系统默认输出", ...aoDev.map(x => x.name)); if (first) { S.ao = d.audio.device || OUTS[0]; S.aex = !!d.audio.exclusive; if (!OUTS.includes(S.ao)) OUTS.push(S.ao); aoPairs(); S.ac = CHO[d.audio.pair || 0] || CHO[0]; M.ao = JSON.stringify(aoOut()); } else aoPairs(); return aoDev.length; };
 const micLoad = async (refresh, first) => { const d = await api("/api/record/inputs" + (refresh ? "?refresh=true" : "")); MICS.length = 1; MICS.push(...d.inputs.map(x => x.name)); if (first) { const p = d.prefs; S.rmic = p.device || MICS[0]; if (!MICS.includes(S.rmic)) MICS.push(S.rmic); S.rch = rev(CHV, p.channel, CHS[0]); S.count = p.countdown; S.mMic = Math.round(p.monitor * 100); S.mInst = Math.round(p.levels.inst * 100); S.mHarm = Math.round(p.levels.backing * 100); S.mLead = Math.round(p.levels.lead * 100); M.rec = JSON.stringify(recOut()); } };
 const remIn = r => { Object.assign(RM, r); S.rem = M.rem = r.on; S.remR = M.remR = r.volume; };
-const sysLoad = async () => { const [s, p] = await Promise.all([api("/api/system"), api("/api/paths")]); Object.assign(SY, p, { ver: s.version, gpu: s.devices.cuda, dev: s.devices.gpu_name || (s.devices.cuda ? "NVIDIA 显卡" : "CPU"), ready: true }); S.senv = SY.gpu && S.sdev !== "CPU" ? "NVIDIA 显卡环境" : "CPU 运行环境"; };
-const MODI = { vocals_hq: ["高质量人声模型", "人声更干净，要慢一些", ["人声", "伴奏"]], karaoke_hq: ["高质量主唱与和声模型", "主唱与和声分得更干净", ["主唱", "带和声伴奏"]] };
+/* AMD 显卡走 DirectML，要先下载一个小组件（DEVLOG #125） */
+const AMDV = "AMD 显卡", amdOk = () => !!SY.amd.gpu && SY.amd.ready;
+const envNow = () => S.sdev === "CPU" ? "CPU 运行环境" : S.sdev === AMDV && amdOk() || !SY.gpu && amdOk() ? "AMD 显卡环境" : SY.gpu ? "NVIDIA 显卡环境" : "CPU 运行环境";
+const sysLoad = async () => { const [s, p, m] = await Promise.all([api("/api/system"), api("/api/paths"), api("/api/dml")]); SY.amd = m; Object.assign(SY, p, { ver: s.version, gpu: s.devices.cuda, dev: s.devices.cuda ? s.devices.gpu_name || "NVIDIA 显卡" : amdOk() ? m.gpu : "CPU", ready: true }); if (S.sdev === AMDV && !amdOk()) S.sdev = "自动选择显卡（推荐）"; S.senv = envNow(); if (m.running) amdWait(); };
+let amdOn = false; const amdWait = async () => { if (amdOn) return; amdOn = true; try { while (SY.amd.running) { await new Promise(r => setTimeout(r, 1200)); SY.amd = await api("/api/dml"); } if (SY.amd.ready) { S.sdev = AMDV; await sysLoad(); toast("AMD 加速已经可以用了"); } else if (SY.amd.error) toast(jaTxt(SY.amd.error)); } finally { amdOn = false; render(); } };
+const MODI = { vocals_hq: ["高质量人声模型", "人声更干净，要慢一些", ["人声", "伴奏"]], vocals_low: ["快速人声模型", "速度最快，适合低质量推理", ["人声", "伴奏"]], karaoke_hq: ["高质量主唱与和声模型", "主唱与和声分得更干净", ["主唱", "带和声伴奏"]] };
 const gbTxt = n => n >= 1e9 ? (n / 1073741824).toFixed(2) + " GB" : n >= 1e6 ? Math.round(n / 1048576) + " MB" : Math.ceil(n / 1024) + " KB";
-const modLoad = async () => { const l = await api("/api/models"); S.mods = l.map(m => { const b = S.mods.find(x => x[6] === m.id) || (MODI[m.id] && [MODI[m.id][0], MODI[m.id][1], 0, "", MODI[m.id][2], "", m.id]); return [b[0], b[1], m.ready ? 1 : 0, m.need ? "必装" : "", b[4], m.ready ? "约 " + gbTxt(m.size) : m.state === "failed" ? "下载失败，请再试一次" : "第一次使用前要下载", m.id]; });
+/* 选了 CPU 时看的是另一组模型。正在下载时先不换，下载完再换 */
+const mdevNow = () => S.sdev === "CPU" ? "cpu" : S.sdev === AMDV ? "dml" : "auto";
+const modLoad = async () => { if (M.mdev !== mdevNow() && !Object.keys(S.mdl).length) { M.mdev = mdevNow(); S.dls = S.dls.filter(x => !S.mods.some(m => m[6] === x[2])); } const l = await api("/api/models?device=" + M.mdev); S.mods = l.map(m => { const b = S.mods.find(x => x[6] === m.id) || (MODI[m.id] && [MODI[m.id][0], MODI[m.id][1], 0, "", MODI[m.id][2], "", m.id]); return [b[0], b[1], m.ready ? 1 : 0, m.need ? "必装" : "", b[4], m.ready ? "约 " + gbTxt(m.size) : m.state === "failed" ? "下载失败，请再试一次" : "第一次使用前要下载", m.id]; }); if (!S.mods.some(m => m[0] === S.msel)) S.msel = S.mods[0][0];
   S.mdl = {}; l.forEach((m, i) => { if (["waiting", "downloading"].includes(m.state)) S.mdl[i] = m.progress; const d = S.dls.find(x => x[2] === m.id), v = m.ready ? 100 : m.state === "failed" ? -1 : m.progress; if (m.state) { if (d) d[1] = v; else S.dls.push([S.mods[i][0], v, m.id]); } else if (d) { if (m.ready) { if (d[1] !== 100) toast(`${d[0]}已经可以用了`); d[1] = 100; } else S.dls = S.dls.filter(x => x !== d); } }); draw(); return Object.keys(S.mdl).length; };
 const sepLoad = async () => { const s = await api("/api/separation"); if (S.paused !== s.paused) { S.paused = s.paused; draw(); } };
 

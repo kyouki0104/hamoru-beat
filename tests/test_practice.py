@@ -159,3 +159,13 @@ def test_board_look():  # 右側のパネル（#123）
     assert send("logo", mp4).status_code == 400 and send("live", png).status_code == 404
     assert client.get("/api/board/image/bg").content == png
     assert client.delete("/api/board/image/bg").json()["bg"] is None and client.delete("/api/board/image/logo").json()["logo"] is None
+
+
+def test_models_follow_device(monkeypatch):  # 設備ごとに、分離で本当に使うモデルを見る（#124）
+    from hamoru import config, separation
+    monkeypatch.setattr(separation, "detect_devices", lambda: {"cuda": True})
+    for dev, table in (("auto", config.GPU_MODEL_PRESETS), ("cpu", config.MODEL_PRESETS)):
+        got = {m["id"]: m["file"] for m in client.get(f"/api/models?device={dev}").json()}
+        for q, suffix in (("low", "_low"), ("medium", ""), ("high", "_hq")):
+            for k in ("vocals", "karaoke"):
+                assert got.get(k + suffix, got[k]) == table[q][k]

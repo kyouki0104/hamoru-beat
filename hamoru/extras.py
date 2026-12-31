@@ -227,17 +227,21 @@ batch = Batch()
 
 
 # ---------- 分離モデル ----------
-def model_files() -> list[dict[str, Any]]:
+def model_files(device: str = "auto") -> list[dict[str, Any]]:
+    """device が cpu なら、GPU があっても CPU 用のモデルを見る（分離のときと同じ選び方・#124）。"""
     from . import separation
 
-    gpu = separation.detect_devices()["cuda"]
-    table = config.GPU_MODEL_PRESETS if gpu else config.MODEL_PRESETS
+    use = separation.resolve(device)
+    table = (config.DML_MODEL_PRESETS if use == "dml" else config.GPU_MODEL_PRESETS if use == "auto" and separation.detect_devices()["cuda"]
+             else config.MODEL_PRESETS)
     base, high = table["medium"], table["high"]
     out = [{"id": "vocals", "file": base["vocals"], "need": True}, {"id": "karaoke", "file": base["karaoke"], "need": True}]
     if high["vocals"] != base["vocals"]:
         out.append({"id": "vocals_hq", "file": high["vocals"], "need": False})
     if high["karaoke"] != base["karaoke"]:
         out.append({"id": "karaoke_hq", "file": high["karaoke"], "need": False})
+    if table["low"]["vocals"] != base["vocals"]:
+        out.append({"id": "vocals_low", "file": table["low"]["vocals"], "need": False})
     for m in out:
         p = config.MODELS_DIR / m["file"]
         m["size"] = p.stat().st_size if p.exists() else 0
@@ -251,8 +255,8 @@ _procs: dict[str, subprocess.Popen] = {}
 _dl_gate = threading.Lock()  # 同時に 1 つずつ
 
 
-def download_model(mid: str) -> None:
-    m = next((x for x in model_files() if x["id"] == mid), None)
+def download_model(mid: str, device: str = "auto") -> None:
+    m = next((x for x in model_files(device) if x["id"] == mid), None)
     if not m:
         raise ValueError("モデルが見つかりません")
     if m["ready"] or m["state"] in ("waiting", "downloading"):
@@ -293,8 +297,8 @@ def download_model(mid: str) -> None:
     threading.Thread(target=run, daemon=True, name="hamoru-model").start()
 
 
-def cancel_model(mid: str) -> None:
-    f = next((x["file"] for x in model_files() if x["id"] == mid), None)
+def cancel_model(mid: str, device: str = "auto") -> None:
+    f = next((x["file"] for x in model_files(device) if x["id"] == mid), None)
     downloads.pop(f, None)
     p = _procs.get(f)
     if p:
