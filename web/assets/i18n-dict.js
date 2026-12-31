@@ -503,6 +503,8 @@ window.HAMORU_DICT = {
   "画面の文字を日本語・中文・English から。日本語の歌詞に読みがな": ["界面文字可选日语、中文、英语。日语歌词加注音", "Interface in Japanese, Chinese or English. Readings on Japanese lyrics"],
   "v1.5 かんたんインストール": ["v1.5 一键安装", "v1.5 Easy install"],
   "インストーラー＋推論環境の自動ダウンロード": ["安装程序＋自动下载推理环境", "Installer plus automatic download of the AI runtime"],
+  "v2.0 新しい画面": ["v2.0 新界面", "v2.0 New interface"],
+  "続けて歌う・トレイ・配信の歌詞・録音・スマホのリモコン": ["连着唱、托盘、投屏歌词、录歌、手机遥控", "Queue, tray, stream lyrics, recording, phone remote"],
   "v1.6 高音質の再生": ["v1.6 高音质播放", "v1.6 High-quality playback"],
   "出力先を選べて、排他モードなら Windows のミキサーを通さない": ["可以选择输出设备，独占模式不经过 Windows 混音器", "Choose the output; exclusive mode bypasses the Windows mixer"],
   "v1.7 音程ガイド・採点／録音": ["v1.7 音准引导・打分／录音", "v1.7 Pitch guide · scoring / recording"],
