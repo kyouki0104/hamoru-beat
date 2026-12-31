@@ -39,9 +39,9 @@ jobs:
       - name: Run tests
         shell: pwsh
         run: |
-          # Everything except the heavy separation engine (tests do not need PyTorch)
+          # Everything except the heavy separation engine (tests do not need PyTorch). Pillow is only used by test_stage.py
           Get-Content requirements.txt | Where-Object { $_ -notmatch '^\s*#' -and $_ -notmatch 'audio-separator|pywebview' -and $_.Trim() } | Set-Content build-req.txt
-          python -m pip install --quiet pytest -r build-req.txt
+          python -m pip install --quiet pytest pillow -r build-req.txt
           python -m pytest -q
 
       - name: Embeddable Python + get-pip
